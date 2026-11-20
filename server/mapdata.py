@@ -73,6 +73,7 @@ import pmtiles
 import rangeread
 import revisit
 import levelways
+import japanmods
 import roadsmooth
 import staging
 import xproc
@@ -169,6 +170,7 @@ CREDIT_LINES = {
                       "processed by ESA WorldCover consortium",
     "meta-wri-chm": "Canopy height: Meta & WRI",
     "lidarbc-chm": "Canopy height: LidarBC (OGL-BC), Meta & WRI",
+    "plateau": "Project PLATEAU (MLIT Japan)",
 }
 THEME_OF = {name: spec["theme"] for name, spec in overture.LAYERS.items()}
 
@@ -649,6 +651,9 @@ class MapData:
             v["street_edges"] = europewalks.VERSION
         if levelways.ON:
             v["levelways"] = levelways.VERSION
+        pl = japanmods.plateau_layer()
+        if pl is not None:                      # (PLATEAU's buildings, the japan/ folder: keyed only while present)
+            v["plateau"] = pl.VERSION
         return v
 
     def warm_manifests(self):
@@ -746,6 +751,9 @@ class MapData:
         read yet: read on a thread of its own, the next ask has it): only that entry of the file is read (np.load is
         lazy per array), and remembered per file (credits.feature_ids asks every second, from the event loop). Never
         fetches."""
+        pl = japanmods.plateau_layer() if layer == "buildings" else None
+        if pl is not None and pl.has_data(_key(key)):
+            return pl.PROVENANCE        # (a cell with PLATEAU data: its buildings replace Overture's it covers)
         path = self.path(_key(key), layer)
         memo = self.__dict__.setdefault("_prov_memo", {})
         if path in memo:
@@ -1249,6 +1257,11 @@ class MapData:
                         self._dec_store(key, layer, dec, f, ctx, vers)
                 if layer == "buildings":
                     f = mapgeom.drop_huge(f, BUILDING_MAX_M2)
+                    pl = japanmods.plateau_layer()
+                    if pl is not None:          # (PLATEAU's footprints where the japan/ folder has them)
+                        f = pl.load_and_merge_plateau_buildings(key, f, frame)
+                        if f.__dict__.get("_plateau"):
+                            prov = pl.PROVENANCE
                 if layer == "roads":
                     f.__dict__["_bnge_gradesep"] = gradesep.hook(self, key)
                     f.__dict__["_bnge_neighbours"] = gradesep.neighbours_hook(self, key)

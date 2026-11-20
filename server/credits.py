@@ -114,6 +114,7 @@ FEATURES = {
     "map:Overture": "Overture Maps", "map:OpenStreetMap": "OpenStreetMap", "map:Microsoft ML Buildings": "Microsoft",
     "map:TomTom": "TomTom", "map:Esri Community Maps": "Esri", "map:Google Open Buildings": "Google",
     "map:USGS Lidar": "USGS Lidar", "map:doi:10.5281/zenodo.8174931": "Shi et al. (East Asia buildings)",
+    "map:plateau": "PLATEAU (MLIT Japan)",
     "land:esa-worldcover": "ESA WorldCover", "canopy:meta-wri-chm": "Meta & WRI",
     "canopy:lidarbc-chm": "LidarBC (OGL-BC)",
     "sea:noaa": "NOAA NCEI", "bridge:nbi": "FHWA NBI", "bridge:wikidata": "Wikidata",
@@ -257,6 +258,8 @@ def feature_ids(conn):
                     if ds:
                         ids.add("map:Overture")
                         ids |= {f"map:{d}" for d in ds if d}
+                elif pid == "plateau":
+                    ids.add("map:plateau")
                 elif pid == "esa-worldcover":
                     ids.add("land:esa-worldcover")
                 elif pid == "meta-wri-chm":
