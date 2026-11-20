@@ -2,6 +2,28 @@
 
 What changed in each release of BeamNG.Earth, newest first.
 
+## Unreleased (Japan provider, on 1.10.1 beta)
+
+The Japan provider lives in the `japan/` folder (was `EJapan/`); without the folder the server behaves as upstream.
+
+### Added
+- **GSI Japan's elevation** (`japan/gsidem.py`): its 5 m / 10 m bare-earth DEM from z13 down, blended into
+  Mapterhorn's heights over its edge like Hong Kong's DTM (`dem._japan`). A tile whose read failed keeps Mapterhorn's
+  heights for that run only and is not kept, instead of being kept as if GSI had nothing there. `BNE_GSI=0`: off.
+- **GSI's seamless photos to z18** over Japan (`imagery_regional.MAX_ZOOM`).
+- **PLATEAU building footprints** (`japan/plateau_layer.py`) in the cells PLATEAU covers (Fukuoka, Munakata).
+  `BNE_PLATEAU_DATA`: the converted data's folder.
+- **The interchange solver where GSI's DTM is used**: the DTM no longer carries a bridge's deck, so a bridge and the
+  roads under it are solved together there (`crossings.region`), from a mask of where GSI has data
+  (`japan/gsi_coverage.npz`, `japan/build_coverage.py`). Korea and the Russian Far East, inside GSI's box, keep the
+  rules as upstream.
+
+### Changed
+- Only Japan's caches change: the decoded terrain tiles GSI's heights are in are kept apart (`j<VERSION>` in their
+  folder) and Japanese cells' road plans carry their own tag (`gsidem.cell_tags`, like Hong Kong's `hk_tags`); the
+  terrain and plans elsewhere keep upstream's keys (the earlier branch raised `dem.DECODED_VERSION` and keyed every
+  plan by the elevation model, which rebuilt the whole world's caches).
+
 ## 1.10.1 beta (2026-11-15)
 
 > **Join the TGForever Discord, [discord.gg/tgf](https://discord.gg/tgf), to chat, get help, report bugs or help
