@@ -18,7 +18,7 @@ failed read raises netfetch.FetchError: the caller keeps Mapterhorn's heights fo
 is not mirrored, revisit.fault), never as if GSI had nothing there.
 
 BOUNDS holds Korea and the Russian Far East too: what is chosen for Japan's bare-earth DTM beyond its own tiles (the
-plans' cache tags) asks in_japan, GSI's own coverage (build_coverage.py).
+interchange solver, crossings.region; the plans' cache tags) asks in_japan, GSI's own coverage (build_coverage.py).
 BNE_GSI=0: off (Mapterhorn's heights, the rules as upstream).
 
 Decode (GSI 標高タイルの詳細仕様, demtile.html): x = 2^16 R + 2^8 G + B; x < 2^23 -> h = x * 0.01; x = 2^23 -> NA
@@ -104,7 +104,8 @@ def in_japan(lat, lon):
 def cell_tags(key):
     """The tags a map cell key's road plans carry when they are made on GSI's DTM (plancache._revisit_key, as
     roadz.hk_tags): "gsi<VERSION>" where any corner or the centre of the cell is in Japan (in_japan), () elsewhere, so
-    plans outside Japan keep upstream's keys."""
+    plans outside Japan keep upstream's keys. The interchange solver's state there rides on it: on with GSI unless
+    BNE_INTERCHANGE=0 (crossings.region), from the settings alone."""
     if not ON:
         return ()
     import mapcells
@@ -113,7 +114,8 @@ def cell_tags(key):
     pts = ((lat0, lon0), (lat0, lon1), (lat1, lon0), (lat1, lon1), ((lat0 + lat1) / 2, (lon0 + lon1) / 2))
     if not any(in_japan(la, lo) for la, lo in pts):
         return ()
-    return (f"gsi{VERSION}",)
+    import crossings
+    return (f"gsi{VERSION}x{int(crossings.ON or not crossings.OFF)}",)
 
 
 def _decode(data):

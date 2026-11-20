@@ -2,7 +2,7 @@
 """Build japan/gsi_coverage.npz: where GSI Japan's elevation has data, as a mask of web-mercator z8 pixels (~0.5 km).
 
 Why: gsidem.BOUNDS (24.0 N 122.9 E - 45.6 N 146.0 E) holds Korea, North Korea and the Russian Far East too. The
-choices made for Japan's bare-earth DTM (the road plans' cache tags,
+choices made for Japan's bare-earth DTM (the interchange solver, crossings.region; the road plans' cache tags,
 gsidem.cell_tags) must stay off there, so they ask this mask (gsidem.in_japan), not the box. GSI's own DEM10B tiles
 (dem_png, z8) say where it has data; the mask is grown by DILATE_PX pixels so a coast, a harbour bridge or a small
 island's edge is inside.
