@@ -8852,7 +8852,7 @@ class Connection:
                 if note:
                     m["memoryNote"] = note[1]
             if self.s.imagery is not None:      # the world map credits the sources its view shows
-                m["imageryCredits"] = self.s.imagery.credits_by_area()
+                m["imageryCredits"] = self.s.imagery.credits_by_area() + maptilesmod.map_credits()
                 m["otherCredits"] = self.s.attribution_rest()
             if msg.get("waterguard") == WATERGUARD_VERSION:
                 m["waterguard"] = WATERGUARD_VERSION

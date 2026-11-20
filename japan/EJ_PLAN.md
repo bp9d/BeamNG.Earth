@@ -19,6 +19,7 @@
 | 立体交差ソルバ | `crossings.region()` = `gsidem.in_japan`。`grading` の入口は `_xs_any()` / `_cw_any()`、橋・線ごとに `_xsolve_here()` / `_cw_z_here()` が位置で判定。日本以外（BBox 内の韓国・ロシア含む）は上流と同じ |
 | 日本の範囲 | `japan/gsi_coverage.npz`（GSI `dem_png` z8 の有効画素、約 2 km 膨張。`japan/build_coverage.py` で再生成） |
 | PLATEAU 建物 | `mapdata._decoded_layer` でマージ。`versions()["plateau"]` は `japan/` があるときだけ。データは `BNE_PLATEAU_DATA` で別フォルダも可 |
+| 世界地図（M） | `japan/gsimap.py`（ブランチ `japan/maptiles`、`japan/gsi-dem` の上）。日本のタイル（`gsimap.covers` = `in_japan`）だけ、写真は z13 から GSI シームレス写真（チェーンの `japan` ソースのキャッシュを共用、z18 が無ければ親を拡大）、「Map」は z12 から GSI 標準地図（z18 まで）。他地域は上流の EOX（z14 止まりの拡大）のまま。ゲームの temp に書いた日本の古いタイルは `maptiles.sweep_japan` が一度だけ消す（`.japan` マーカー = `gsimap.VERSION`）。「Roads & labels」は EOX のまま（GSI に透過ラベル層が無い）。`BNE_GSI_MAP=0` で無効 |
 | 未移植 | 旧ブランチの `grading.Plan.tunnel`（トンネルの計画が上の道路を引っ張る問題）。上流のトンネルネットワーク化・`open_tunnel`・`_over_tunnels` で解消している可能性が高いので、岡垣・福岡で再現確認してから判断する |
 
 ---

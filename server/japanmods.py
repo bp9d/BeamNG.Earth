@@ -6,6 +6,7 @@ upstream). Imported on first use, not at the server's import (the workers import
 
     g = japanmods.gsidem()          # the module, or None (no folder, or BNE_GSI=0)
     p = japanmods.plateau_layer()   # the module, or None
+    m = japanmods.gsimap()          # the module, or None (no folder, BNE_GSI_MAP=0 or gsidem off)
 """
 import os
 import sys
@@ -31,6 +32,14 @@ def _load(name):
 def gsidem():
     """gsidem (GSI Japan's elevation), or None when absent or off (BNE_GSI=0)."""
     mod = _load("gsidem")
+    return mod if mod is not None and getattr(mod, "ON", False) else None
+
+
+def gsimap():
+    """gsimap (GSI Japan's tiles for the world map), or None when absent or off (BNE_GSI_MAP=0, or gsidem off)."""
+    if gsidem() is None:
+        return None
+    mod = _load("gsimap")
     return mod if mod is not None and getattr(mod, "ON", False) else None
 
 

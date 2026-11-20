@@ -385,6 +385,16 @@ export function placeMinZoom(scalerank, capital) {
   return 2.5 + scalerank * 0.9 - (capital ? 1 : 0)
 }
 
+// The map layer's own sources the view shows besides EOX ([[credit, w, s, e, n, "map"]]: GSI's standard map over
+// Japan), as "Map: a; b", or "".
+export function mapAreaCredits(list, box) {
+  const used = []
+  for (const c of list || []) {
+    if (c[0] && !used.includes(c[0]) && (c.length < 5 || boxMeets([c[1], c[2], c[3], c[4]], box))) used.push(c[0])
+  }
+  return used.length ? "Map: " + used.join("; ") : ""
+}
+
 // The map's credit line for a view box [w, s, e, n] (viewBox): the imagery sources whose area meets it (entries
 // [credit, w, s, e, n]) or that cover everywhere ([credit]), then the other credits.
 export function creditsFor(imagery, other, box) {

@@ -52,6 +52,11 @@ console.log("mapmath fallback ok:", fb.length, "stand-ins for", tiles.length, "t
   assert.strictEqual(mm.creditsFor(imagery, "Elevation: X", paris), "Map imagery: EOX; Elevation: X")
   const bern = mm.viewBox(46.95, 7.45, 10, 800, 600, 0)
   assert.strictEqual(mm.creditsFor(imagery, "", bern), "Map imagery: Swiss; EOX")
+  // the map layer's own sources (server maptiles.map_credits: GSI's map over Japan), by area
+  const gsi = [["GSI map", 122.9, 24.0, 146.0, 45.6, "map"]]
+  assert.strictEqual(mm.mapAreaCredits(gsi, mm.viewBox(33.59, 130.40, 14, 800, 600, 0)), "Map: GSI map")
+  assert.strictEqual(mm.mapAreaCredits(gsi, paris), "")
+  assert.strictEqual(mm.mapAreaCredits([], paris), "")
   console.log("mapmath credits ok")
 }
 
