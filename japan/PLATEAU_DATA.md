@@ -15,6 +15,94 @@
 
 ---
 
+## 0. 実データ確認結果と方針の更新（2026-11-21）— §1 以降より優先
+
+§1〜§10 は実データを見る前の計画。手元の 2 都市（`japan/plateau/` の zip）を全件調べた結果、前提の多くが成り立たない。
+**以下が現在の方針で、§5 Phase 1・2（`roadz` 高さ・車線）はこの 2 都市では実施不可**。
+
+### 0.1 tran（道路）の実データ
+
+| 項目 | 福岡市 2024（標準製品仕様書 4.1 版） | 宗像市 2020 |
+|---|---|---|
+| 要素 | `tran:Road` 139,966 件のみ（`lod1MultiSurface`） | `tran:Road` 31,089 件のみ |
+| `TrafficArea` / 車線 / 交差点要素 / `tran:width` | なし | なし |
+| 座標の高さ | **全 209 万点が 0** | **全 62 万点が 0** |
+| `uro:sectionType` | 通常 87,508 / 交差部 49,544 / 橋梁 2,383 / 高架 417 / トンネル 114 | 通常 18,794 / **不明 12,108** / 踏切 114 / トンネル 73（橋梁 0） |
+| `brid` / `tun` パッケージ | なし | なし |
+
+コード（同梱コードリストは文字化けしているため件数と標準仕様から判断）: 1 土工部・通常部、2 高架部、3 橋梁、4 交差部、
+5 アンダーパス、6 トンネル、7 踏切、9 不明。`tran:function` は道路管理者区分（1 高速、2 一般国道、3 都道府県道、4 市町村道、
+9020 不明 ほか）。岡垣（33.82544, 130.60710、3 次メッシュ 50305498）は**どちらの zip の範囲外**（宗像は 50305496 まで）。
+
+→ 使い道は「橋・トンネル・高架の区間判定（OSM の `bridge` / `tunnel` 抜けの補完）」と「道路面ポリゴンからの実測幅
+（面積 ÷ 中心線長）」に限られる。高さが要る場合は DSM 系（香港の `earthfast.deck_lidar` と同型）など別ソースを検討する。
+
+### 0.2 bldg（建物）の実データ
+
+| 項目 | 福岡市 2024 | 宗像市 2020 |
+|---|---|---|
+| LOD1 | 355,491 棟（市内全域） | 68,199 棟 |
+| LOD2 | **3,361 棟、2.7 km²（博多・天神・箱崎地区、README に明記）**、15 メッシュ | 96 棟 |
+| LOD2 の面 | `bldg:RoofSurface` / `WallSurface` / `GroundSurface`（`lod2MultiSurface`、`lod2Solid`） | 同左 |
+| `bldg:roofType` | **値なし**（LOD2 の建物も） | — |
+| テクスチャ（`*_appearance` フォルダ、`app:ParameterizedTexture`） | **なし**（仕様のオブジェクトリストには項目があるが未整備） | なし |
+| ライセンス | 政府標準利用規約 2.0 / CC BY 4.0 / ODC-BY / ODbL から選択、商用可（README） | 同左 |
+
+テクスチャ付きの都市（例: 東京 23 区）は、同じ CityGML zip の `udx/bldg/<メッシュ>_bldg_6697_appearance/` に画像（JPEG / PNG）が入り、
+`app:ParameterizedTexture` の `app:imageURI` と面ごとの UV（`app:texCoordList`）で貼られる（学習コンテンツ TOPIC 3）。
+G空間情報センター（geospatial.jp）の各データセットページで、都市ごとのテクスチャ有無と FBX / OBJ / 3D Tiles 版の有無を確認すること
+（自動取得は 403 で拒否されるので、ブラウザで見るか zip の中身で確認する）。
+
+**都市ごとのテクスチャ有無の一覧**: PLATEAU の属性公開リスト
+<https://gic-plateau.s3.ap-northeast-1.amazonaws.com/doc/attributedata_2025.zip>（オープンデータのページから案内、取得可）の
+「V3/V4/V5建築物」シートの「テクスチャ」行（〇 = あり）。2025 年度整備分では九州・山口だけでも次がテクスチャあり:
+北九州市、大牟田市、久留米市、飯塚市、筑前町、鳥栖市、武雄市、小城市、大町町、江北町、白石町、佐世保市、波佐見町、熊本市、荒尾市、
+玉名市、益城町、日田市、臼杵市、那覇市（周南市も）。**福岡市・宗像市は 2025 年度版でもテクスチャなし**（どちらも 2025 年度版が別に
+ある: 手元の 2024 / 2020 より新しい）。**岡垣町は一覧に無い**（PLATEAU 未整備）。
+
+取得の優先度（試験用）: ① **北九州市 2025**（テクスチャあり、岡垣の東隣、`japan/plateau/` に置く）、② 小さめのテクスチャ付き都市を
+1 つ（飯塚市・大牟田市など: 変換と表示の反復を速く回すため）、③ 福岡市・宗像市の 2025 年度版（LOD2 と道路の範囲が広がっているか確認）。
+
+PLATEAU のテクスチャは**航空写真から作られている**（PLATEAU Journal j018-3、2022）: 解像度が低く、近くで見るとぼやけ、
+ゆがみと撮影時の影が焼き込まれている。LOD2 は LOD1 よりデータ量がずっと大きく、遠景は LOD1・近景だけ LOD2 が定石。
+
+### 0.3 建物を 3D / テクスチャで活かす方針（推奨順）
+
+BeamNG.Earth の建物は「フットプリント + 属性（高さ・階数・屋根形状・色）→ `buildings.plan()` / `build()` が手続き的にメッシュ化」で、
+壁はゲーム標準の窓テクスチャ（`buildings.materials.json`、`/assets/...` の stock テクスチャ）を階ごとに貼る。この流れを壊さない順に:
+
+| 案 | 内容 | 入口 | 難度 |
+|---|---|---|---|
+| **A. 属性の精度を上げる**（実施済みの延長） | PLATEAU の `measuredHeight`・`storeysAboveGround` は取り込み済み（`plateau_layer.py`）。LOD2 の屋根面から**屋根形状と屋根高さ**を判定して `roof_shape` / `roof_height` に入れる | 上流の [`server/lod2roofs.py`](../server/lod2roofs.py) が独・瑞・エストニア・ウィーンの LoD2 CityGML で同じことをしている（`tools/build_lod2_roofs.py` で変換、`tools/lod2_classify.py` で屋根面から AdV roofType を判定、z10 シャードを `Country(...)` で登録）。日本を 1 国として足すか、`plateau_converter.py` で同じ判定をして `plateau_layer` の属性に入れる | 中 |
+| **B. 色を取る**（テクスチャ付き都市） | 建物ごとに壁・屋根テクスチャの平均色（影の部分を除く）を `facade_color` / `roof_color` に入れる。航空写真ベースの低解像度テクスチャでも色は十分使える | `buildings.plan()` は既に `facade_color` / `roof_color`（Overture の列）を読む。変換時に計算して per-cell GeoJSON に入れるだけ | 低〜中 |
+| **C. 部分（parts）として形を出す** | LOD2 の屋根面を高さごとに分けて「建物パーツ」（段差のあるビル）にする | 上流の [`server/nycmassing.py`](../server/nycmassing.py)（NYC の 3D モデルのセットバックを building parts として渡す）と同型。`tile_buildings(part_layers=...)` | 中〜高 |
+| **D. メッシュをそのまま焼く**（ランドマーク限定） | LOD2/LOD3 のメッシュとテクスチャを `.cdae` + DDS に焼き、TSStatic として置く | 上流の [`server/threedmr.py`](../server/threedmr.py)（3dmr.eu の glTF を `.cdae` + テクスチャに焼き、`three_dmr.materials.json` にマテリアル登録、mod の `roads.lua` が `b3dmr` で表示）と [`server/landmarks.py`](../server/landmarks.py)。福岡タワーなど少数に限る | 高 |
+
+D を全建物に使わない理由: 建物はロードタイルごとに 1 メッシュへまとめて描いており（`buildings.Mesh`、TSStatic 1 つ）、
+衝突判定・LOD・遠景（`bldfar` / スカイライン / `bldhz`）・夜景（窓の発光）・決定的生成と全部つながっている。
+個別メッシュに置き換えると、それらを全部作り直すことになる。
+
+### 0.4 BeamNG 側の制約（3D オブジェクト・テクスチャを足すとき）
+
+- **ゲームに読ませるテクスチャは DDS だけ**: セッションフォルダの PNG はエンジンの TextureCooker が実行時に変換し、ゲームを
+  固めたことがある（`imagery.write_picture_dds` / `write_dds` / `encode_dds`: BC1 + mip、2 の累乗に拡大）。mod に同梱する
+  テクスチャは `mod/texture_sources/`（WebP）+ `textures.json` に置き、`install.py`（`modtextures.py`）がインストール時に DDS 化する。
+  （注: 上流の `threedmr.py` はまだ `threedmr_<id>.png` を書いている。真似しない。）
+- **形状**: `cdae.encode(positions, tris, normals, uvs, material=[...], tri_materials=...)` で `.cdae` を直接書く（DAE より読み込みが
+  約 5 倍速い）。三角形は外から見て反時計回り。衝突専用の詳細は `collision_only=True`（オブジェクト名は `Colmesh`。"Col" で始まらないと
+  衝突しない）。1 つの `ProceduralMesh` は 8,192 三角形まで、`be:reloadCollision()` は全衝突三角形に比例（AGENT.md §6）。
+- **マテリアル**: 形状が名前で参照するマテリアルは、ゲームが読む前に `*.materials.json` に定義されている必要がある。固定のものは
+  `mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth/*.materials.json`、実行時に増えるものは 3dmr と同じく
+  インストール済み mod の `three_dmr.materials.json` に追記し、`roads.lua` が内容の変化を見て読み直す。古典形式と
+  `"version": 1.5`（PBR）でフィールドの置き場所が違い、間違えるとマテリアルごと拒否される（`threedmr.py` の注記）。
+- **mod（Lua）側**: 建物・道路タイルは `roads.lua` が `bld` / `bld2..4` / `bldcol` / `b3dmr` などの種類ごとに TSStatic を出し入れし、
+  原点の付け替え（rebase）で動かす。新しい種類を足すなら `roads.lua` の種類一覧（`CONTENT_WHATS`, `WHATS`, 削除リスト）と
+  サーバー側の書き出し（`blockworker`, `earthd.ANCHOR_TILE_FILES`）を揃える。Lua はグローバル汚染禁止・フレーム毎の確保禁止（AGENT.md §6）。
+- **キャッシュ**: 日本以外を変えない原則（EJ_PLAN §0）。建物の出力が変わるなら `plateau_layer.VERSION`（manifest の version）を上げる
+  （`mapdata.versions()["plateau"]` に入る）。
+
+---
+
 ## 1. PLATEAU データの全体像
 
 ### 1.1 配布形式

@@ -21,6 +21,8 @@
 | PLATEAU 建物 | `mapdata._decoded_layer` でマージ。`versions()["plateau"]` は `japan/` があるときだけ。データは `BNE_PLATEAU_DATA` で別フォルダも可 |
 | 未移植 | 旧ブランチの `grading.Plan.tunnel`（トンネルの計画が上の道路を引っ張る問題）。上流のトンネルネットワーク化・`open_tunnel`・`_over_tunnels` で解消している可能性が高いので、岡垣・福岡で再現確認してから判断する |
 
+**PLATEAU の次の段階（2026-11-21）**: 実データ確認の結果、道路（tran）は高さ 0・車線なしで `roadz` 高さ・車線計画は手元の都市では不可。建物は LOD2 とテクスチャ（テクスチャ付き都市）を「属性の精度向上（屋根形状・高さ）→ 色の抽出 → パーツ化 → ランドマークのみメッシュ焼き」の順で活かす。詳細・取得すべき都市・BeamNG 側の制約（DDS のみ、`.cdae`、マテリアル登録、`roads.lua` の種類）は [`PLATEAU_DATA.md`](PLATEAU_DATA.md) §0。
+
 ---
 
 ## 1. 現行アーキテクチャの要点
