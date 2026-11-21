@@ -104,12 +104,15 @@ def _features_from_geojson(geojson, layer):
     out.attrs["name"] = mapgeom.text_column([""] * n)
     out.attrs["src_dataset"] = mapgeom.text_column(["PLATEAU"] * n)
     out.attrs["src_record"] = mapgeom.text_column([str(p.get("id") or "") for p in props])
-    out.attrs["roof_shape"] = mapgeom.text_column([str(p.get("roof_type") or "") for p in props])
+    # (roof_shape / roof_height: from the LOD2 roof faces; the colours: from the city's textures, where it has them;
+    # roof_type: the key of files converted before 2026-11-21)
+    out.attrs["roof_shape"] = mapgeom.text_column([str(p.get("roof_shape") or p.get("roof_type") or "")
+                                                   for p in props])
     out.attrs["roof_orientation"] = mapgeom.text_column([""] * n)
     out.attrs["roof_material"] = mapgeom.text_column([""] * n)
-    out.attrs["roof_color"] = mapgeom.text_column([""] * n)
+    out.attrs["roof_color"] = mapgeom.text_column([str(p.get("roof_color") or "") for p in props])
     out.attrs["facade_material"] = mapgeom.text_column([""] * n)
-    out.attrs["facade_color"] = mapgeom.text_column([""] * n)
+    out.attrs["facade_color"] = mapgeom.text_column([str(p.get("facade_color") or "") for p in props])
     out.attrs["height_src"] = mapgeom.text_column(["PLATEAU"] * n)
 
     def _floats(name):

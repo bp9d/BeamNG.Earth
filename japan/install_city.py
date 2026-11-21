@@ -15,9 +15,11 @@ japan/plateau_data/<z>/<x>/<y>.json.gz (what plateau_layer.py reads) and bumps
 japan/plateau_data/manifest.json's version, so the server rebuilds the affected
 map cells on its next start (mapdata.versions() carries the version).
 
-Only the standard library is needed: any Python 3.8+ works. The server's own
-Python is .venv/Scripts/python.exe (Windows) or .venv/bin/python (Linux), made by
-install.py; either runs this. On Windows, run_server.bat's Python is the same one:
+Run it with the server's own Python, .venv/Scripts/python.exe (Windows) or
+.venv/bin/python (Linux), made by install.py: its numpy and Pillow read the LOD2
+roof shapes and the texture colours (plateau_converter.py). A bare Python 3.8+
+still converts the footprints and heights, without those. On Windows,
+run_server.bat's Python is the same one:
 
     .venv\\Scripts\\python.exe japan\\install_city.py city.zip
 

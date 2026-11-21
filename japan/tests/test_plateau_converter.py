@@ -1,0 +1,187 @@
+"""PLATEAU converter: LOD2 roof shapes (PLATEAU_DATA.md §0.3 A), texture colours (§0.3 B), and per-cell files that
+keep another city's buildings. Synthetic data only: no zip needed."""
+import gzip
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "server"))
+sys.path.insert(0, str(ROOT / "japan"))
+
+import plateau_converter as conv  # noqa: E402
+import plateau_layer  # noqa: E402
+
+LAT, LON = 33.886, 130.880          # Kokura
+_DLAT = 1.0 / conv._M_LAT          # degrees per metre
+_DLON = 1.0 / (conv._M_LON * np.cos(np.radians(LAT)))
+
+
+def _ll(e, n, z):
+    """(lat, lon, z) of a point e, n metres from Kokura (PLATEAU's axis order)."""
+    return (LAT + n * _DLAT, LON + e * _DLON, z)
+
+
+def _pos(pts):
+    return " ".join(f"{float(a)!r} {float(b)!r} {float(c)!r}" for a, b, c in pts)
+
+
+def _gml(roofs, walls=(), texture=None):
+    """A CityModel with one Building: a 10 x 6 m footprint, the given roof / wall rings [(e, n, z), ...] (closed)
+    with polygon ids R<i> / W<i>; texture: (image name, {polygon id: [(u, v), ...]})."""
+    fp = [_ll(e, n, 0.0) for e, n in ((0, 0), (10, 0), (10, 6), (0, 6), (0, 0))]
+
+    def surf(tag, rings, p):
+        return "".join(
+            f'<bldg:boundedBy><bldg:{tag}><bldg:lod2MultiSurface><gml:MultiSurface><gml:surfaceMember>'
+            f'<gml:Polygon gml:id="{p}{i}"><gml:exterior><gml:LinearRing gml:id="{p}{i}r"><gml:posList>'
+            f'{_pos([_ll(*q) for q in r])}</gml:posList></gml:LinearRing></gml:exterior></gml:Polygon>'
+            f'</gml:surfaceMember></gml:MultiSurface></bldg:lod2MultiSurface></bldg:{tag}></bldg:boundedBy>'
+            for i, r in enumerate(rings))
+    app = ""
+    if texture:
+        img, uvs = texture
+        app = ("<app:appearanceMember><app:Appearance><app:surfaceDataMember><app:ParameterizedTexture>"
+               f"<app:imageURI>{img}</app:imageURI>" + "".join(
+                   f'<app:target uri="#{pid}"><app:TexCoordList><app:textureCoordinates ring="#{pid}r">'
+                   f'{" ".join(f"{u} {v}" for u, v in uv)}</app:textureCoordinates></app:TexCoordList></app:target>'
+                   for pid, uv in uvs.items()) +
+               "</app:ParameterizedTexture></app:surfaceDataMember></app:Appearance></app:appearanceMember>")
+    return (
+        '<core:CityModel xmlns:core="http://www.opengis.net/citygml/2.0" xmlns:gml="http://www.opengis.net/gml" '
+        'xmlns:bldg="http://www.opengis.net/citygml/building/2.0" '
+        'xmlns:app="http://www.opengis.net/citygml/appearance/2.0"><core:cityObjectMember>'
+        '<bldg:Building gml:id="b1"><bldg:measuredHeight uom="m">7.0</bldg:measuredHeight>'
+        '<bldg:lod0FootPrint><gml:MultiSurface><gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing>'
+        f'<gml:posList>{_pos(fp)}</gml:posList></gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember>'
+        '</gml:MultiSurface></bldg:lod0FootPrint>'
+        + surf("RoofSurface", roofs, "R") + surf("WallSurface", walls, "W") +
+        '</bldg:Building></core:cityObjectMember>' + app + '</core:CityModel>')
+
+
+# a gabled roof over the 10 x 6 m box: eaves at 5 m, the ridge along e at n = 3, 7 m
+GABLE = [[(0, 0, 5), (10, 0, 5), (10, 3, 7), (0, 3, 7), (0, 0, 5)],
+         [(0, 3, 7), (10, 3, 7), (10, 6, 5), (0, 6, 5), (0, 3, 7)]]
+FLAT = [[(0, 0, 6), (10, 0, 6), (10, 6, 6), (0, 6, 6), (0, 0, 6)]]
+WALL = [[(0, 0, 0), (10, 0, 0), (10, 0, 5), (0, 0, 5), (0, 0, 0)]]
+
+
+def _rgb(h):
+    return tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def _zip(gml, images=()):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("udx/bldg/1_bldg_6697_op.gml", gml)
+        for name, data in images:
+            z.writestr(f"udx/bldg/{name}", data)
+    return buf
+
+
+def _jpeg(left, right):
+    """A 64 x 64 JPEG: its left half one colour, its right half another."""
+    from PIL import Image
+    a = np.zeros((64, 64, 3), np.uint8)
+    a[:, :32] = left
+    a[:, 32:] = right
+    out = io.BytesIO()
+    Image.fromarray(a).save(out, "JPEG", quality=95)
+    return out.getvalue()
+
+
+@unittest.skipIf(conv.lod2_classify is None, "numpy / tools/lod2_classify not importable")
+class RoofTest(unittest.TestCase):
+    def _props(self, gml):
+        feats = conv.convert_zip(_zip(gml))
+        self.assertEqual(len(feats), 1)
+        return feats[0]["properties"]
+
+    def test_gabled_roof_and_its_rise(self):
+        p = self._props(_gml(GABLE))
+        self.assertEqual(p["roof_shape"], "gabled")
+        self.assertAlmostEqual(p["roof_height"], 2.0, delta=0.1)
+
+    def test_flat_roof_has_no_roof_height(self):
+        p = self._props(_gml(FLAT))
+        self.assertEqual(p["roof_shape"], "flat")
+        self.assertNotIn("roof_height", p)
+
+    def test_lod1_only_building_has_no_shape(self):
+        self.assertIsNone(self._props(_gml([]))["roof_shape"])
+
+    def test_roof_edge_when_no_footprint(self):
+        # Fukuoka 2024: every LOD2 building has lod0RoofEdge and no lod0FootPrint
+        p = self._props(_gml(GABLE).replace("lod0FootPrint", "lod0RoofEdge"))
+        self.assertEqual(p["roof_shape"], "gabled")
+
+
+@unittest.skipIf(conv.Image is None or conv.lod2_classify is None, "Pillow / numpy missing")
+class ColourTest(unittest.TestCase):
+    def test_roof_and_wall_colours_from_their_own_uv(self):
+        # the roof's UV ring on the image's red left half, the wall's on its blue right half
+        uv = {"R0": [(0.05, 0.05), (0.45, 0.05), (0.45, 0.95), (0.05, 0.95), (0.05, 0.05)],
+              "W0": [(0.55, 0.05), (0.95, 0.05), (0.95, 0.95), (0.55, 0.95), (0.55, 0.05)]}
+        gml = _gml(FLAT, WALL, texture=("1_bldg_6697_appearance/t.jpg", uv))
+        z = _zip(gml, [("1_bldg_6697_appearance/t.jpg", _jpeg((200, 30, 30), (30, 30, 200)))])
+        p = conv.convert_zip(z)[0]["properties"]
+        r = _rgb(p["roof_color"])
+        w = _rgb(p["facade_color"])
+        self.assertGreater(r[0], 150)
+        self.assertLess(r[2], 80)
+        self.assertGreater(w[2], 150)
+        self.assertLess(w[0], 80)
+
+    def test_shadows_left_out(self):
+        px = np.array([[180, 180, 180]] * 60 + [[20, 20, 20]] * 40, np.float64)
+        self.assertEqual(conv._color(px), "#b4b4b4")
+
+    def test_too_few_pixels_no_colour(self):
+        self.assertIsNone(conv._color(np.full((3, 3), 100.0)))
+
+
+class SplitTest(unittest.TestCase):
+    def _f(self, fid, lon=LON, lat=LAT):
+        ring = [[lon, lat], [lon + 1e-4, lat], [lon + 1e-4, lat + 1e-4], [lon, lat]]
+        return {"type": "Feature", "properties": {"id": fid}, "geometry": {"type": "Polygon", "coordinates": [ring]}}
+
+    def test_a_second_city_keeps_the_first_ones_buildings(self):
+        with tempfile.TemporaryDirectory() as d:
+            conv.split_by_cell([self._f("a1"), self._f("a2")], d)
+            conv.split_by_cell([self._f("b1"), self._f("a2")], d)     # (a2 again: replaced, not doubled)
+            z, x, y = conv._cell_of(LAT, LON)
+            with gzip.open(os.path.join(d, str(z), str(x), f"{y}.json.gz"), "rt", encoding="utf-8") as fh:
+                ids = [f["properties"]["id"] for f in json.load(fh)["features"]]
+            self.assertEqual(sorted(ids), ["a1", "a2", "b1"])
+
+
+class LayerTest(unittest.TestCase):
+    def test_layer_reads_the_new_attributes(self):
+        f = self._one({"id": "x", "height": 7.0, "roof_shape": "gabled", "roof_height": 2.0,
+                       "roof_color": "#112233", "facade_color": "#445566"})
+        self.assertEqual(str(f.attrs["roof_shape"][0]), "gabled")
+        self.assertAlmostEqual(float(f.attrs["roof_height"][0]), 2.0)
+        self.assertEqual(str(f.attrs["roof_color"][0]), "#112233")
+        self.assertEqual(str(f.attrs["facade_color"][0]), "#445566")
+
+    def test_layer_reads_old_files(self):
+        f = self._one({"id": "x", "height": 7.0, "roof_type": None})
+        self.assertEqual(str(f.attrs["roof_shape"][0]), "")
+        self.assertTrue(np.isnan(f.attrs["roof_height"][0]))
+
+    def _one(self, props):
+        ring = [[LON, LAT], [LON + 1e-4, LAT], [LON + 1e-4, LAT + 1e-4], [LON, LAT]]
+        gj = {"features": [{"type": "Feature", "properties": props,
+                            "geometry": {"type": "Polygon", "coordinates": [ring]}}]}
+        return plateau_layer._features_from_geojson(gj, "buildings")
+
+
+if __name__ == "__main__":
+    unittest.main()

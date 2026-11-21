@@ -66,14 +66,21 @@ class PlateauLayerTest(unittest.TestCase):
         self.assertIsNotNone(f.en)
 
     def test_keeps_overture_buildings_plateau_does_not_cover(self):
-        # Hakata station: PLATEAU's Fukuoka data has a hole there, so an Overture building at the
-        # station must survive the merge (the user, 2026-11-10: "ビルもなにもありません")
+        # an Overture building where no PLATEAU footprint is must survive the merge (the user, 2026-11-10, at Hakata
+        # station: "ビルもなにもありません"; that hole was the converter skipping lod0RoofEdge-only buildings, fixed
+        # 2026-11-21, so the test now looks for a spot PLATEAU leaves bare in the Hakata station cell)
         key = mapcells.cell_of(33.5897, 130.4207, 14)
         if not plateau_layer.has_data(key):
             self.skipTest("no PLATEAU data for the Hakata station cell")
         lat, lon = key.center()
         frame = geodesy.EnuFrame(lat, lon, 0.0)
-        existing = _one_building(130.4207, 33.5897, "station-test")
+        boxes = plateau_layer.load_and_merge_plateau_buildings(key, None, frame).boxes(frame)
+        grid = np.array([(e, n) for e in range(-1000, 1001, 20) for n in range(-1000, 1001, 20)], float)
+        bare = grid[~plateau_layer._covered(grid, boxes)]
+        if not len(bare):
+            self.skipTest("PLATEAU covers the whole cell")
+        blat, blon, _ = frame.enu_to_geodetic(float(bare[0][0]), float(bare[0][1]))
+        existing = _one_building(blon, blat, "station-test")
         merged = plateau_layer.load_and_merge_plateau_buildings(key, existing, frame)
         self.assertIsNotNone(merged)
         self.assertTrue(merged.__dict__.get("_plateau"))
