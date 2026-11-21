@@ -103,7 +103,7 @@ D を全建物に使わない理由: 建物はロードタイルごとに 1 メ�
   `"version": 1.5`（PBR）でフィールドの置き場所が違い、間違えるとマテリアルごと拒否される（`threedmr.py` の注記）。
 - **mod（Lua）側**: 建物・道路タイルは `roads.lua` が `bld` / `bld2..4` / `bldcol` / `b3dmr` などの種類ごとに TSStatic を出し入れし、
   原点の付け替え（rebase）で動かす。新しい種類を足すなら `roads.lua` の種類一覧（`CONTENT_WHATS`, `WHATS`, 削除リスト）と
-  サーバー側の書き出し（`blockworker`, `earthd.ANCHOR_TILE_FILES`）を揃える。Lua はグローバル汚染禁止・フレーム毎の確保禁止（AGENT.md §6）。
+  サーバー側の書き出し（`roads.write_tile` のファイル名、`earthd.ANCHOR_TILE_FILES`）を揃える。Lua はグローバル汚染禁止・フレーム毎の確保禁止（AGENT.md §6）。
 - **キャッシュ**: 日本以外を変えない原則（EJ_PLAN §0）。建物の出力が変わるなら `plateau_layer.VERSION`（manifest の version）を上げる
   （`mapdata.versions()["plateau"]` に入る）。
 
