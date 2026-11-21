@@ -43,9 +43,10 @@
 |---|---|---|---|
 | LOD1 | 355,491 棟（市内全域） | 68,199 棟 | 311,150 棟（44.89 km²） |
 | LOD2 | **3,361 棟、2.7 km²（博多・天神・箱崎地区、README に明記）**、15 メッシュ | 96 棟 | **1,763 棟、0.49 km²**、12 メッシュ: 八幡西区黒崎付近（33.86〜33.88 N, 130.80〜130.82 E）と小倉駅周辺（33.88〜33.90 N, 130.87〜130.89 E） |
+| LOD0（足元の形） | **23,880 棟は `lod0FootPrint` が無く `lod0RoofEdge` だけ**（LOD2 の 3,361 棟は全部これ） | 全棟 `lod0FootPrint` | 全棟 `lod0FootPrint` |
 | LOD2 の面 | `bldg:RoofSurface` / `WallSurface` / `GroundSurface`（`lod2MultiSurface`、`lod2Solid`） | 同左 | 同左。**頂点に実標高**（例: 16〜46 m、地面を含む標高。足元の LOD0 は高さ 0） |
 | `bldg:roofType` | **値なし**（LOD2 の建物も） | — | 値なし |
-| テクスチャ（`*_appearance` フォルダ、`app:ParameterizedTexture`） | **なし**（仕様のオブジェクトリストには項目があるが未整備） | なし | **あり**: JPEG 1,887 枚・624 MB（256〜1024 px、建物ごとに 1〜数枚のアトラス `40100-bldg-<番号>-<n>[_<m>].jpg`）。屋根 24,337 面・壁 35,479 面に UV（メッシュによっては屋根のみ）。**解像度は約 0.12 m/px**（UV 面積と 3D 面積から実測、中央値） |
+| テクスチャ（`*_appearance` フォルダ、`app:ParameterizedTexture`） | **なし**（仕様のオブジェクトリストには項目があるが未整備） | なし | **あり**: JPEG 1,887 枚・624 MB（多くは 256〜1024 px、**16384 px 四方のアトラスも混じる**。建物ごとに 1〜数枚のアトラス `40100-bldg-<番号>-<n>[_<m>].jpg`）。屋根 24,337 面・壁 35,479 面に UV（メッシュによっては屋根のみ）。**解像度は約 0.12 m/px**（UV 面積と 3D 面積から実測、中央値） |
 | 道路 tran | 高さ 0 | 高さ 0 | 高さ 0（28 万点を確認）、503 ファイル |
 | ライセンス | 政府標準利用規約 2.0 / CC BY 4.0 / ODC-BY / ODbL から選択、商用可（README） | 同左 | 同左 |
 
@@ -61,7 +62,8 @@ G空間情報センター（geospatial.jp）の各データセットページで
 玉名市、益城町、日田市、臼杵市、那覇市（周南市も）。**福岡市・宗像市は 2025 年度版でもテクスチャなし**（どちらも 2025 年度版が別に
 ある: 手元の 2024 / 2020 より新しい）。**岡垣町は一覧に無い**（PLATEAU 未整備）。
 
-取得済み: **北九州市 2020**（テクスチャ付き、2026-11-21、`japan/plateau/`）。試験はまずこれで行う（黒崎は岡垣から東へ約 20 km）。
+取得済み・導入済み: **北九州市 2020**（テクスチャ付き、2026-11-21、`japan/plateau/`、`install_city.py` で 311,150 棟 → 129 セル）。
+試験はまずこれで行う（黒崎は岡垣から東へ約 20 km）。
 次の候補: 北九州市 2025（LOD2 範囲が広がっているか）、小さめのテクスチャ付き都市を 1 つ（飯塚市・大牟田市など: 変換と表示の反復を
 速く回すため）、福岡市・宗像市の 2025 年度版（LOD2 と道路の範囲の確認）。
 
@@ -83,6 +85,23 @@ BeamNG.Earth の建物は「フットプリント + 属性（高さ・階数・�
 | **B. 色を取る**（テクスチャ付き都市） | 建物ごとに壁・屋根テクスチャの平均色（影の部分を除く）を `facade_color` / `roof_color` に入れる。航空写真ベースの低解像度テクスチャでも色は十分使える | `buildings.plan()` は既に `facade_color` / `roof_color`（Overture の列）を読む。変換時に計算して per-cell GeoJSON に入れるだけ | 低〜中 |
 | **C. 部分（parts）として形を出す** | LOD2 の屋根面を高さごとに分けて「建物パーツ」（段差のあるビル）にする | 上流の [`server/nycmassing.py`](../server/nycmassing.py)（NYC の 3D モデルのセットバックを building parts として渡す）と同型。`tile_buildings(part_layers=...)` | 中〜高 |
 | **D. メッシュをそのまま焼く**（ランドマーク限定） | LOD2/LOD3 のメッシュとテクスチャを `.cdae` + DDS に焼き、TSStatic として置く | 上流の [`server/threedmr.py`](../server/threedmr.py)（3dmr.eu の glTF を `.cdae` + テクスチャに焼き、`three_dmr.materials.json` にマテリアル登録、mod の `roads.lua` が `b3dmr` で表示）と [`server/landmarks.py`](../server/landmarks.py)。福岡タワーなど少数に限る | 高 |
+
+**A・B は実装済み**（2026-11-21、ブランチ `japan/plateau`、`plateau_converter.py`）:
+
+- A: LOD2 の RoofSurface を建物ごとの局所メートル平面に直し、上流の `lod2_classify.classify_rise` → `lod2roofs.SHAPES` で
+  `roof_shape` / `roof_height`（`_roof`）。複合形状（5000）は形を空にして高さだけ使う（`lod2roofs` と同じ扱い）。
+  PLATEAU の `roofType`（独自コードの数字）は形の名前ではないので渡さない。
+- B: `app:ParameterizedTexture` の target（Polygon id）を屋根 / 壁に振り分け、UV リングで画像をマスクして平均色
+  （`_texture_colors`）。影（輝度が中央値の 0.7 倍未満）と明るい上位 2 % を除く（`_color`）。画像は JPEG の `draft()` で
+  256 px 以下に縮めて読む。
+- 結果（3 市、データ版 6）: 734,840 棟、`roof_shape` 4,652 棟（flat 3,155 / gabled 968 / hipped 252 / skillion 160 /
+  half-hipped 49 / round 29 / pyramidal 26 / mansard 12 / dome 1）。LOD2 約 5,220 棟の残りは複合形状。色は北九州だけ:
+  屋根 1,763 棟・壁 1,411 棟。小倉ではビルは灰色系、瓦屋根の住宅は濃い灰〜紺で、見た目と合う。
+- 一緒に直したもの: 福岡 2024 の `lod0RoofEdge` だけの 23,880 棟（博多・天神・箱崎の LOD2 全部）が変換で落ちていた
+  （2026-11-10 の「博多駅に何もない」の原因）→ 足元の形が無ければ屋根の外形を使う。`split_by_cell` が他の市の書いたセルを
+  上書きしていた → 建物 id でマージ。
+- 変換には `.venv` の numpy と Pillow が要る（無い Python では足元と高さだけ）。テスト: `japan/tests/test_plateau_converter.py`。
+- ゲーム内での見た目は未確認（小倉駅 33.886, 130.882、博多駅）。次は C（段差のあるビルを parts に）か D（ランドマーク）。
 
 D を全建物に使わない理由: 建物はロードタイルごとに 1 メッシュへまとめて描いており（`buildings.Mesh`、TSStatic 1 つ）、
 衝突判定・LOD・遠景（`bldfar` / スカイライン / `bldhz`）・夜景（窓の発光）・決定的生成と全部つながっている。
