@@ -6,26 +6,85 @@
 
 ---
 
-## 0. 現状（v1.10.1-beta への移植後、2026-11-20）
+## 0. 現状（2026-11-22、v1.10.1-beta 上）— §1 以降より優先
 
-§3 以降の計画のうち Phase 0・1・3 は実装済み。v1.10.1-beta で上流に入った香港対応（`hkdtm.py` / roadz `"hk"`）の流儀に合わせ、次の形に作り直した。**本文中の「6 タプル化」「`source_key()`」「`DECODED_VERSION` 5」「`enable_for_dem`」は廃止**。
+§1〜§6 は実装前の計画で、**記録として残しているだけ**。そのうち Phase 0・1・3 は実装済みで、Phase 2（写真の改善）は Phase 0 に
+吸収、Phase 4（検証）は継続中。v1.10.1-beta で上流に入った香港対応（`hkdtm.py` / roadz `"hk"`）の流儀に合わせて作り直したので、
+**本文中の「6 タプル化」「`source_key()`」「`DECODED_VERSION` 5」「`enable_for_dem`」「日本 BBox で判定」は廃止**。
+
+### 0.1 原則
+
+- **日本の外は何も変えない**（2026-11-20 の決定）。「日本の中」は `gsidem.in_japan(lat, lon)`（GSI 自身の提供範囲のマスク）で判定し、
+  `gsidem.BOUNDS` の箱（韓国・北朝鮮・ロシア極東を含む）は GSI へ問い合わせる範囲の絞り込みにしか使わない。`japan/` フォルダが無いか
+  `BNE_GSI=0` なら上流と同じ動作。
+- キャッシュのキーが変わるのは日本のタイル・セルだけ（香港の `hk_tags` と同型）。`dem.DECODED_VERSION` は上げない。
+- 上流の構造はそのまま、日本の処理は横に足す（`dem._japan()` は `_hongkong()` の兄弟、`REGIONAL` は上流の 5 タプル、日本の設定は
+  `MAX_ZOOM` などの別表）。
+- `server/` からのネットワークは `netfetch` 経由。`japan/` のオフラインツールは `urllib` 可。
+
+### 0.2 ブランチ（`v1.10.1-beta` から。どれも push しない）
+
+| ブランチ | 内容 |
+|---|---|
+| `japan/base` | `japan/` の骨組み、`server/japanmods.py`、計画書（この文書・`PLATEAU_DATA.md`）、probes、開発環境 |
+| `japan/imagery` | Phase 0: GSI シームレス写真を z18 まで |
+| `japan/gsi-dem` | Phase 1: GSI 標高、日本マスク、日本だけのキャッシュキー、クレジット |
+| `japan/crossings` | 立体交差ソルバを日本の中だけで有効化（`japan/gsi-dem` の上） |
+| `japan/maptiles` | 世界地図（M）に GSI の地図・写真、日本の中だけ（`japan/gsi-dem` の上） |
+| `japan/plateau` | Phase 3: PLATEAU 建物（足元・高さ・LOD2 の屋根・テクスチャの色） |
+| `feature/minimap-road-widths` | 日本以外でも使える修正: HUD ミニマップの道路を幅で描く（Lua のみ） |
+| `japan/test` | **使い捨ての統合ブランチ**。変更のたびに `japan/base` から作り直して全部をマージする（直接編集しない） |
+
+変更はそれが属するブランチで行い、`japan/test` には入れない。手順は §おまけ。
+
+### 0.3 実装済み
 
 | 項目 | 実装 |
 |---|---|
-| フォルダ | `EJapan/` → `japan/`。`server/japanmods.py` だけが `sys.path` に足して読み込む（`japanmods.gsidem()` / `japanmods.plateau_layer()`、フォルダが無ければ `None` で上流と同じ動作） |
+| フォルダ | `EJapan/` → `japan/`。`server/japanmods.py` だけが `sys.path` に足して読み込む（`japanmods.gsidem()` / `japanmods.plateau_layer()` / `japanmods.gsimap()`、フォルダが無ければ `None` で上流と同じ動作） |
 | 写真 z18 | `imagery_regional.MAX_ZOOM = {"japan": 18}`（`REGIONAL` のタプルは上流のまま） |
 | 標高 | `dem._japan()` が上流の `_blend()` で境界をぼかす。読み込み失敗は `_partial()` + `revisit.fault()` でその回だけ Mapterhorn（ミラーに残さない） |
 | キャッシュ | 日本のタイルだけ別扱い：ミラーのフォルダに `j<VERSION>`、日本のセルの道路計画に `gsidem.cell_tags(key)`（`roadz.hk_tags` と同型）。他地域のキーは上流と同一 |
 | 立体交差ソルバ | `crossings.region()` = `gsidem.in_japan`。`grading` の入口は `_xs_any()` / `_cw_any()`、橋・線ごとに `_xsolve_here()` / `_cw_z_here()` が位置で判定。日本以外（BBox 内の韓国・ロシア含む）は上流と同じ |
 | 日本の範囲 | `japan/gsi_coverage.npz`（GSI `dem_png` z8 の有効画素、約 2 km 膨張。`japan/build_coverage.py` で再生成） |
-| PLATEAU 建物 | `mapdata._decoded_layer` でマージ。`versions()["plateau"]` は `japan/` があるときだけ。データは `BNE_PLATEAU_DATA` で別フォルダも可 |
+| 世界地図（M） | `japan/gsimap.py`（ブランチ `japan/maptiles`、`japan/gsi-dem` の上）。日本のタイル（`gsimap.covers` = `in_japan`）だけ、写真は z13 から GSI シームレス写真（チェーンの `japan` ソースのキャッシュを共用、z18 が無ければ親を拡大）、「Map」は z12 から GSI 標準地図（z18 まで）。他地域は上流の EOX（z14 止まりの拡大）のまま。ゲームの temp に書いた日本の古いタイルは `maptiles.sweep_japan` が一度だけ消す（`.japan` マーカー = `gsimap.VERSION`）。「Roads & labels」は EOX のまま（GSI に透過ラベル層が無い）。`BNE_GSI_MAP=0` で無効 |
+| PLATEAU 建物 | `mapdata._decoded_layer` でマージ（PLATEAU が覆う Overture の建物は置き換え、穴は Overture のまま）。`versions()["plateau"]` は `japan/` があるときだけ（= `plateau_data/manifest.json` の version）。データは `BNE_PLATEAU_DATA` で別フォルダも可 |
+| PLATEAU 変換 | `japan/install_city.py <zip>`（`.venv` の Python で実行）→ `plateau_converter.py` が z14 セルごとの `plateau_data/14/<x>/<y>.json.gz` を書き、manifest の version を上げる。足元は `lod0FootPrint`、無ければ `lod0RoofEdge`（福岡 2024 の 23,880 棟、博多・天神・箱崎の LOD2 全部がこれだった）。セルファイルは建物 id でマージ（市境のセルで他市の建物を消さない） |
+| LOD2 の屋根（2026-11-21） | RoofSurface の面から上流の `tools/lod2_classify.classify_rise` + `lod2roofs.SHAPES` で `roof_shape` / `roof_height`（独・瑞・エストニアの LoD2 と同じ判定）。複合形状は高さだけ |
+| テクスチャの色（2026-11-21） | テクスチャ付きの市（北九州）は、屋根・壁の UV の範囲の平均色（影と明るい上位 2 % を除く）を `roof_color` / `facade_color` に |
 | 未移植 | 旧ブランチの `grading.Plan.tunnel`（トンネルの計画が上の道路を引っ張る問題）。上流のトンネルネットワーク化・`open_tunnel`・`_over_tunnels` で解消している可能性が高いので、岡垣・福岡で再現確認してから判断する |
 
-**PLATEAU の次の段階（2026-11-21）**: 実データ確認の結果、道路（tran）は高さ 0・車線なしで `roadz` 高さ・車線計画は手元の都市では不可。建物は LOD2 とテクスチャ（テクスチャ付き都市）を「属性の精度向上（屋根形状・高さ）→ 色の抽出 → パーツ化 → ランドマークのみメッシュ焼き」の順で活かす。詳細・取得すべき都市・BeamNG 側の制約（DDS のみ、`.cdae`、マテリアル登録、`roads.lua` の種類）は [`PLATEAU_DATA.md`](PLATEAU_DATA.md) §0。
+### 0.4 導入済みの PLATEAU 都市（2026-11-22、データ版 8）
+
+zip は `japan/plateau/`、変換結果は `japan/plateau_data/`（どちらも git 管理外）。
+
+| 市 | 棟数 | LOD2（屋根形状あり） | テクスチャ |
+|---|---|---|---|
+| 福岡 2024 | 355,491 | 3,361 棟（博多・天神・箱崎） | なし |
+| 宗像 2020 | 68,199 | 96 棟 | なし |
+| 北九州 2020 | 311,150 | 1,764 棟（黒崎、小倉駅周辺） | **あり**（屋根の色 1,763 棟・壁 1,411 棟） |
+| 熊本 2022 | 236,942 | 18 棟（中心部 32.80 N 130.705 E のみ） | その 18 棟のみ |
+| 金沢 2024 | 213,878 | **25,379 棟**（金沢駅〜香林坊、36.55〜36.58 N 136.65〜136.67 E）、うち屋根形状 24,108（切妻 10,599） | なし |
+
+ゲーム内の見た目は未確認。確認場所: 小倉駅（33.886, 130.882）、博多駅（33.590, 130.421）、金沢駅〜香林坊（36.578, 136.648）。
+岡垣（33.82544, 130.60710）は PLATEAU の範囲外（トンネル・立体交差の確認用）。
+
+### 0.5 わかっていること・次の段階
+
+- **PLATEAU の道路（tran）は高さ 0・車線なし**（福岡・宗像・北九州）。`roadz` の高さ・車線計画は手元の都市では不可（`PLATEAU_DATA.md` §0.1）。
+- **3D Tiles（`*_3dtiles_mvt_*` の zip）は不要**: CityGML から FME で作った b3dm で、Draco 圧縮（上流の glTF 読み込みは Draco を解かない）、
+  属性も CityGML と同じ。残りは浸水・土地利用などの mvt。取得するのは `citygml` の zip だけでよい。
+- 建物の次の段階（`PLATEAU_DATA.md` §0.3）: C（段差のあるビルを building parts に、上流 `nycmassing.py` と同型）、D（ランドマークだけ
+  メッシュをそのまま）。D は CityGML の LOD2 → glb → 上流の「ローカルモデル」（`local_models/README.md`、`threedmr_cache/local_models.json`、
+  モデルの下の手続き生成ビルは自動で消える）で、サーバーのコードを変えずに置ける。ただし `threedmr` は glb のテクスチャを PNG で書く
+  （TextureCooker の経路。数が多いなら DDS 化が要る: 日本以外にも効く修正なので `feature/` ブランチ）。
+- 岡垣で `Plan.tunnel` 相当の問題が再現するかの確認（§0.3 の「未移植」）。
 
 ---
 
 ## 1. 現行アーキテクチャの要点
+
+> §1〜§6 は実装前（2026-11-10 ごろ）の計画。現状は §0。
 
 - **地域別オルソ**: [`imagery_regional.py`](server/imagery_regional.py:33) の `REGIONAL` dict にエントリを追加 → [`imagery.py`](server/imagery.py:189) が `Source` 化し `DEFAULT_CHAIN` に自動で組み込む（xyz 系は `max_zoom=17, min_zoom=REGIONAL_XYZ_MIN_ZOOM=16`、WMS export 系は `lazy=True` で z15 親を 1024px 取得）
 - **地域別標高**: [`dem.py`](server/dem.py:264) の `_canada()` → `hrdem.py` / `lidarbc.py` と同様の地域フックを追加
@@ -83,7 +142,7 @@ x > 2^23  →  h = (x - 2^24) * 0.01  # 負の標高（海抜下）
 
 - PLATEAU CityGML は建物フットプリント + 高さ情報（`measuredHeight`, `roofType` 等）を持つ
 - **統合方法**: オフライン前処理で CityGML → Overture 互換のフットプリント + 高さ属性に変換し、`mapdata.py` の buildings レイヤーに**高さ情報を注入**（`plan()` の既存ロジックを活用、deterministic generation を維持）
-- 案 C: 3dmr.eu ベイク経路（[`threedmr.py`](server/threedmr.py:1)）を模した静的アセット化 — ランドマーク限定
+- 案 C: 3dmr.eu ベイク経路（[`threedmr.py`](server/threedmr.py:1)）を模した静的アセット化 — ランドマーク限定（→ 現状は §0.5: 上流のローカルモデル経由）
 - **注意**: PLATEAU は都市ごとにデータが分かれており全国カバレッジではない。データソースとしての追加（地域限定）は許容されるが、建物生成ロジックの分岐は避ける
 - **注意（1.8）**: `buildings.plan()` は road worker プロセス内で実行される（[`blockworker.roads_tile`](server/blockworker.py:157)）。マージした buildings レイヤーを worker 各自の `mapdata` インスタンスに通す設計が必要
 
@@ -130,6 +189,8 @@ x > 2^23  →  h = (x - 2^24) * 0.01  # 負の標高（海抜下）
 - **検証**: 福岡・東京の都市部で z16〜z18 の写真が正しく表示されるか（z15 は適用判断後）
 
 ### Phase 3: PLATEAU 3D 都市モデルのプリベイク（`japan/plateau_converter.py`）
+
+> 実装済み（案 A）。座標変換は不要だった（EPSG:6697 = 緯度経度）。現状は §0.3・§0.4、建物の次の段階は `PLATEAU_DATA.md` §0.3。
 
 - **方針**: オフライン前処理で CityGML → 軽量フットプリント + 高さ属性に変換
 - **作業**:
@@ -209,3 +270,28 @@ x > 2^23  →  h = (x - 2^24) * 0.01  # 負の標高（海抜下）
 - **開発環境の修正が先行必要**: `japan/launcher_debug.py` はゲームを Lua デバッグモードで起動する薄いスクリプトに書き換え済み。`.vscode/launch.json` は `server/earthd.py` を直接起動する「Python Server Launch (earthd)」に修正済み。`.vscode/tasks.json` にゲーム起動タスク「Launch BeamNG (Lua debug)」を追加済み
 
 実装フェーズは Phase 0（GSI 写真のズーム調整）→ Phase 1（GSI 標高 `dem5a_png`）→ Phase 2（GSI 写真改善）→ Phase 3（PLATEAU）→ Phase 4（検証）の順。まず**開発環境の修正**（launcher_debug.py / launch.json）と Phase 0 から着手し、福岡で動作確認後に Phase 1 へ進むことを推奨する。
+
+## おまけ
+- mod の展開
+.venv\Scripts\python.exe install.py --no-venv --yes
+
+- server の起動
+ .\.venv\Scripts\python.exe server\earthd.py `
+   --user-dir "C:\Users\ezaki\AppData\Local\BeamNG\BeamNG.drive\current" `
+   --deshadow full --near-visual detail `
+   --airports on --sea on --trees on --buildings on --gas-stations on `
+   -v
+
+- PLATEAU の市を入れる（`japan/plateau/` に置いた citygml の zip、`--list` で一覧）
+.\.venv\Scripts\python.exe japan\install_city.py japan\plateau\<zip> --name <市>
+
+- テスト（`server\` から）
+cd server; $env:PYTHONPATH = "$PWD\tests"
+..\.venv\Scripts\python.exe -m unittest tests.test_gsidem tests.test_gsimap tests.test_credits tests.test_dem tests.test_plancache tests.test_crossings tests.test_carriageways tests.test_mapdata tests.test_netfetch tests.test_imagery tests.test_grading
+..\.venv\Scripts\python.exe -m unittest discover -s ..\japan\tests
+
+- `japan/test` の作り直し（`git status` がきれいなことを確かめてから。rerere 有効）
+git switch -C japan/test japan/base
+git merge --no-ff -m "japan/test: imagery + crossings + plateau" japan/imagery japan/crossings japan/plateau
+git merge --no-ff -m "japan/test: + maptiles" japan/maptiles
+git merge --no-ff -m "japan/test: + minimap road widths" feature/minimap-road-widths
