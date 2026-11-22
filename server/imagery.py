@@ -191,6 +191,7 @@ BASE_CHAIN = ("md6in", "naipusda", "naip", "usgs", "eox2023", "eox2016")     # t
 # Regional aerial imagery (imagery_regional.py: state and national orthophoto services, each within its box)
 import bcortho as bcorthomod  # noqa: E402
 import imagery_regional
+import japanmods
 import tilepack as tilepackmod  # noqa: E402
 import aerialpacks as aerialpacksmod  # noqa: E402
 # The project's own tile host (cdn.py: its switch puts this in the chain): Sentinel-2 photos of the whole land, ESA
@@ -2154,7 +2155,33 @@ class Imagery:
                 if self.leaf_on and any(s.leaf_off and s.name in used for s in self.chain):
                     rgb = season.leaf_on(rgb, ref)
                     used["leafon"] = sum(used.get(s.name, 0) for s in self.chain if s.leaf_off)
+        if used.get("japan"):
+            rgb = self._jp_grass(where, rgb, px, pending)
         return self._seasoned(where, rgb), used
+
+    JP_GRASS_CELL_M = 10.0      # the vegetation map's pixel: the grid its grass is sampled on
+    JP_GRASS_GRID = (16, 256)   # ... at least / at most this many cells a side
+
+    def _jp_grass(self, where, rgb, px, pending):
+        """rgb (a texture that took some of GSI's photo) greened where Japan's vegetation map has grass (japan/jpveg.py:
+        GSI's photos of Aso's pastures were flown in the dry season, beige; the rest of the chain, Sentinel-2's summer
+        colours, gives the green). Unchanged outside the converted area, or where the reference cannot be rendered."""
+        jv = japanmods.jpveg()
+        if jv is None or not jv.tint_active():
+            return rgb
+        n = int(min(self.JP_GRASS_GRID[1], max(self.JP_GRASS_GRID[0], math.ceil(where.size / self.JP_GRASS_CELL_M))))
+        lat, lon = where.grid(n)
+        w = jv.grass(lat, lon)
+        if not w.any():
+            return rgb
+        small = max(MATCH_MIN_PX, px // MATCH_DOWN)
+        try:
+            ref, ref_used = self._render(where, small, pending, skip=("japan",))
+        except ImageryError:
+            return rgb
+        if ref_used.get("none") or ref_used.get("japan"):
+            return rgb
+        return jv.tint(rgb, ref, jv.upsample(w, px))
 
     SEASON_GRID = 17            # world positions for the season noise: on this grid, bilinear in between
 
@@ -2169,7 +2196,7 @@ class Imagery:
         xm, ym = season.world_metres(lat, lon)
         return season.grade(rgb, xm, ym, amounts)       # (the grid, upscaled to the texels in the kernel)
 
-    def _render(self, where, px, pending=None, skip_lazy=False):
+    def _render(self, where, px, pending=None, skip_lazy=False, skip=()):
         """Texture of a square (where: EnuSquare: [x0, x0+size] x [y0, y0+size] of an anchor's frame; MercSquare),
         px x px,
         row 0 = north edge, column 0 = west edge (texel centres at (i + 0.5) * size / px).
@@ -2206,7 +2233,7 @@ class Imagery:
             if zw > mv:
                 continue
             z = min(zw, mz)
-            if z < src.min_zoom or (skip_lazy and src.lazy):
+            if z < src.min_zoom or (skip_lazy and src.lazy) or src.name in skip:
                 continue
             if src.bounds:                  # a regional source elsewhere: not even its mosaic's keys
                 bs, bw, bn, be = src.bounds

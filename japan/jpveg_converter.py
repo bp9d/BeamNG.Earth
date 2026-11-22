@@ -45,34 +45,14 @@ DATA_DIR = os.environ.get("BNE_JPVEG_DATA") or os.path.join(HERE, "jpveg_data")
 MANIFEST = os.path.join(DATA_DIR, "manifest.json")
 DEFAULT_SOURCE = "https://data.source.coop/pacificspatial/vegetation-jp/parquet/jp_vegetation25000_en.parquet"
 ZOOM = 14                       # the map cells' zoom (mapcells.ZOOM)
-PPD = 12000                     # WorldCover's pixels per degree (maprasters.WORLDCOVER_PPD)
+from jpveg import PPD  # noqa: E402
 # dai_c (the large legend class) -> None (all of its entries) or the chu_c values that count
 GRASS_LEGEND = {2: None, 3: None, 7: None, 9: None, 21: None, 25: None, 26: None, 45: None, 56: {2}}
 BATCH_MESHES = 24               # 2nd meshes per query batch (the masks of a batch are written, then freed)
 
 
 # ---------------------------------------------------------------------------------------------------- geometry
-def worldcover_window(bounds):
-    """maprasters.worldcover_window: the global pixel window (col0, row0, col1, row1) of a lon/lat box (tests compare)."""
-    lon0, lat0, lon1, lat1 = bounds
-    return (int(math.floor((lon0 + 180.0) * PPD + 1e-9)), int(math.floor((90.0 - lat1) * PPD + 1e-9)),
-            int(math.ceil((lon1 + 180.0) * PPD - 1e-9)), int(math.ceil((90.0 - lat0) * PPD - 1e-9)))
-
-
-def cell_bounds(x, y, z=ZOOM):
-    """(lon0, lat0, lon1, lat1) of the Web-Mercator tile (mapcells.CellKey.bounds)."""
-    n = 1 << z
-
-    def lat(yf):
-        return math.degrees(math.atan(math.sinh(math.pi * (1.0 - 2.0 * yf / n))))
-    return (x / n * 360.0 - 180.0, lat(y + 1), (x + 1) / n * 360.0 - 180.0, lat(y))
-
-
-def cell_of(lat, lon, z=ZOOM):
-    n = 1 << z
-    x = int(math.floor((lon / 360.0 + 0.5) * n))
-    y = int(math.floor((0.5 - math.asinh(math.tan(math.radians(lat))) / (2 * math.pi)) * n))
-    return min(max(x, 0), n - 1), min(max(y, 0), n - 1)
+from jpveg import worldcover_window, cell_bounds, cell_of  # noqa: E402  (the runtime's: one grid, one copy)
 
 
 def parse_wkb(b):

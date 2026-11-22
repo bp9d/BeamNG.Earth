@@ -652,7 +652,7 @@ class MapData:
             v["levelways"] = levelways.VERSION
         jv = japanmods.jpveg()
         if jv is not None:                      # (Japan's vegetation grass over land cover: keyed only while converted)
-            v["jpveg"] = jv.VERSION
+            v["jpveg"] = [jv.VERSION, jv.tint_key()]      # (the photo tint's too: imagery.Imagery._jp_grass)
         return v
 
     def warm_manifests(self):

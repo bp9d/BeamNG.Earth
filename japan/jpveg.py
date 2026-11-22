@@ -15,10 +15,18 @@ that can be a misread pasture are replaced (OVERRIDABLE).
 
 mapdata applies it when a cell's landcover layer is decoded (not in the cached file: that one is shared by every
 region and run, keyed by the WorldCover release), and keys its cell versions with VERSION while data is installed.
+
+The same mask also greens the ground photo (the user, 2026-11-22: Aso's grass is beige in GSI's photo, flown in the dry
+season, and green in life): imagery.Imagery.render_where calls tint() on a texture that took GSI's photo, with the
+Sentinel-2 reference's colour (the rest of the chain) mixed in where grass(lat, lon) is set. BNE_JP_GRASSTINT=0 switches
+that off.
 """
 import json
 import logging
+import math
 import os
+import threading
+from collections import OrderedDict
 
 import numpy as np
 
@@ -28,6 +36,8 @@ log = logging.getLogger("earthd.jpveg")
 DATA_DIR = os.environ.get("BNE_JPVEG_DATA") or os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                                             "jpveg_data")
 ON = os.environ.get("BNE_JPVEG", "1") != "0"
+ZOOM = 14                               # the map cells' zoom (mapcells.ZOOM)
+PPD = 12000                             # WorldCover's pixels per degree (maprasters.WORLDCOVER_PPD)
 GRASS = 30                              # WorldCover's grassland class: what the mask holds
 OVERRIDABLE = (0, 20, 40, 60)           # WorldCover classes a grass pixel replaces: no data, shrubland, cropland, bare
 
@@ -53,6 +63,47 @@ PROVENANCE = {
     "licence": "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)",
     "url": "https://www.biodic.go.jp/",
 }
+
+
+# the photo tint: Sentinel-2's chroma (YCbCr) mixed into the photo where the grass mask is set
+TINT_ON = os.environ.get("BNE_JP_GRASSTINT", "1") != "0"
+TINT_MIX = 0.9              # share of the way the photo's chroma goes to the (scaled) reference's, at full grass
+TINT_CHROMA = 1.5           # the reference's chroma (distance from grey) times this: tone-mapped Sentinel-2 is dull
+TINT_LUM = 1.0              # the photo's brightness times this at full grass (its own detail stays)
+TINT_BLUR_PX = 1.0          # the reference's blur (its own texels)
+TINT_KEY = 1                # bump when the formula changes: far textures and block photos made with it are rebuilt
+
+
+def tint_active():
+    return TINT_ON and VERSION > 0
+
+
+def tint_key():
+    """Extra revisit-key parts of a texture the tint may have touched: () when it is off (every key as before)."""
+    return ("jpgrass", TINT_KEY, VERSION) if tint_active() else ()
+
+
+def worldcover_window(bounds):
+    """maprasters.worldcover_window: the global pixel window (col0, row0, col1, row1) of a lon/lat box (tests compare)."""
+    lon0, lat0, lon1, lat1 = bounds
+    return (int(math.floor((lon0 + 180.0) * PPD + 1e-9)), int(math.floor((90.0 - lat1) * PPD + 1e-9)),
+            int(math.ceil((lon1 + 180.0) * PPD - 1e-9)), int(math.ceil((90.0 - lat0) * PPD - 1e-9)))
+
+
+def cell_bounds(x, y, z=ZOOM):
+    """(lon0, lat0, lon1, lat1) of the Web-Mercator tile (mapcells.CellKey.bounds)."""
+    n = 1 << z
+
+    def lat(yf):
+        return math.degrees(math.atan(math.sinh(math.pi * (1.0 - 2.0 * yf / n))))
+    return (x / n * 360.0 - 180.0, lat(y + 1), (x + 1) / n * 360.0 - 180.0, lat(y))
+
+
+def cell_of(lat, lon, z=ZOOM):
+    n = 1 << z
+    x = int(math.floor((lon / 360.0 + 0.5) * n))
+    y = int(math.floor((0.5 - math.asinh(math.tan(math.radians(lat))) / (2 * math.pi)) * n))
+    return min(max(x, 0), n - 1), min(max(y, 0), n - 1)
 
 
 def _path(key):
@@ -104,3 +155,86 @@ def apply(key, raster):
         return raster
     import dataclasses
     return dataclasses.replace(raster, data=out)
+
+
+# ---------------------------------------------------------------------------------------------------- photo tint
+_masks = OrderedDict()                  # (x, y) -> mask or None (a file looked for), the most recent MASKS_KEPT
+_masks_lock = threading.Lock()
+MASKS_KEPT = 64
+
+
+def _mask_of(x, y):
+    k = (x, y)
+    with _masks_lock:
+        if k in _masks:
+            _masks.move_to_end(k)
+            return _masks[k]
+    m = None
+    try:
+        with np.load(os.path.join(DATA_DIR, str(ZOOM), str(x), f"{y}.npz"), allow_pickle=False) as z:
+            m = z["mask"]
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, KeyError) as e:
+        log.warning("jpveg %s/%s: unreadable mask (%s: %s): left out", x, y, type(e).__name__, e)
+    with _masks_lock:
+        _masks[k] = m
+        while len(_masks) > MASKS_KEPT:
+            _masks.popitem(last=False)
+    return m
+
+
+def grass(lat, lon):
+    """float32 array (shape of lat / lon: 1 where the vegetation map has grass at the point, else 0) at points given as
+    arrays of degrees. Nearest mask pixel; 0 outside the converted cells."""
+    lat = np.asarray(lat, np.float64)
+    lon = np.asarray(lon, np.float64)
+    out = np.zeros(lat.shape, np.float32)
+    if VERSION <= 0 or not lat.size:
+        return out
+    n = 1 << ZOOM
+    cx = np.clip(np.floor((lon / 360.0 + 0.5) * n), 0, n - 1).astype(np.int64)
+    ty = np.arcsinh(np.tan(np.radians(np.clip(lat, -85.05, 85.05))))
+    cy = np.clip(np.floor((0.5 - ty / (2 * np.pi)) * n), 0, n - 1).astype(np.int64)
+    code = cx * n + cy
+    for c in np.unique(code):
+        x, y = int(c // n), int(c % n)
+        m = _mask_of(x, y)
+        if m is None:
+            continue
+        sel = code == c
+        c0, r0, _c1, _r1 = worldcover_window(cell_bounds(x, y))
+        col = np.clip(np.floor((lon[sel] + 180.0) * PPD).astype(np.int64) - c0, 0, m.shape[1] - 1)
+        row = np.clip(np.floor((90.0 - lat[sel]) * PPD).astype(np.int64) - r0, 0, m.shape[0] - 1)
+        out[sel] = (m[row, col] != 0)
+    return out
+
+
+def upsample(grid, px):
+    """A (n + 1) x (n + 1) grid of corner values spanning a texture edge to edge, bilinear at the px x px texel centres."""
+    n = grid.shape[0] - 1
+    u = (np.arange(px, dtype=np.float64) + 0.5) / px * n
+    i0 = np.clip(np.floor(u).astype(np.int64), 0, n - 1)
+    f = (u - i0).astype(np.float32)
+    top = grid[i0] * (1 - f)[:, None] + grid[i0 + 1] * f[:, None]            # rows
+    return top[:, i0] * (1 - f)[None, :] + top[:, i0 + 1] * f[None, :]       # columns
+
+
+def tint(rgb, ref, weight):
+    """rgb (uint8 [h, w, 3], the ground photo) greened where `weight` (float [h, w], 0..1) says grass: the chroma
+    (YCbCr) moves TINT_MIX * weight of the way to the reference's (ref: uint8, the same or a coarser size, the
+    Sentinel-2 colours), scaled TINT_CHROMA times away from grey; the brightness times TINT_LUM at full weight. The
+    photo's own detail stays (the reference is only a colour). The same array when nothing is grass."""
+    if not (weight > 0.0).any():
+        return rgb
+    from PIL import Image, ImageFilter
+    h, w = rgb.shape[:2]
+    ycc = np.asarray(Image.fromarray(rgb, "RGB").convert("YCbCr"), np.float32).copy()
+    rim = Image.fromarray(ref, "RGB").filter(ImageFilter.GaussianBlur(TINT_BLUR_PX))
+    rc = np.asarray(rim.resize((w, h), Image.BILINEAR).convert("YCbCr"), np.float32)
+    target = 128.0 + TINT_CHROMA * (rc[..., 1:] - 128.0)
+    ycc[..., 1:] += (weight * TINT_MIX)[..., None] * (target - ycc[..., 1:])
+    ycc[..., 0] *= 1.0 + weight * (TINT_LUM - 1.0)
+    out = np.asarray(Image.fromarray(np.clip(np.rint(ycc), 0, 255).astype(np.uint8), "YCbCr").convert("RGB")).copy()
+    out[weight <= 0.0] = rgb[weight <= 0.0]         # (not grass: the exact bytes, whatever the colour round trip did)
+    return out

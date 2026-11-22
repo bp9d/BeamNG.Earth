@@ -166,6 +166,7 @@ import heightmap  # noqa: E402
 import l0roads  # noqa: E402
 import staging  # noqa: E402
 import imagery as imagerymod  # noqa: E402
+import japanmods  # noqa: E402
 import matslots as matslotsmod  # noqa: E402
 import maptiles as maptilesmod  # noqa: E402
 import geocode as geocodemod  # noqa: E402
@@ -6424,7 +6425,7 @@ class Server:
         if isinstance(tile, farfield.GTile):
             return revisitmod.key("fartex", "m", farfield.GLOBAL_GEO_VERSION, tile.key, px, [s.name for s in im.chain],
                                   self.tone, im.leaf_on, im.season_mode, self.tex_modes, self.layout.cells,
-                                  farfield.global_dem_zoom(tile.z, self.layout.cells))
+                                  farfield.global_dem_zoom(tile.z, self.layout.cells), *self._jp_tint_key())
         if isinstance(tile, farfield.Piece):
             tile = tile.base
         return revisitmod.key("fartex", round(float(anchor.lat), 7), round(float(anchor.lon), 7), tile.key, px,
@@ -6432,7 +6433,14 @@ class Server:
                               self.tone, im.leaf_on, im.season_mode, self.tex_modes, roadsmod.ROADS_IN_GROUND,
                               self.mapdata.versions() if self.mapdata is not None else None,
                               self.road_widths is not None, self.surface is not None, self.layout.cells,
-                              anchor.zooms[max(tile.level, 0)])
+                              anchor.zooms[max(tile.level, 0)], *self._jp_tint_key())
+
+    @staticmethod
+    def _jp_tint_key():
+        """The revisit-key parts of Japan's grass tint of the imagery (japan/jpveg.py), () without it: every other key
+        stays as it was."""
+        jv = japanmods.jpveg()
+        return jv.tint_key() if jv is not None else ()
 
     def keep_texture(self, tk, texture, tex_bytes, used, pending, f0):
         """A far texture rendered here kept in the revisit cache when it is final: no colour-match or de-shadow region

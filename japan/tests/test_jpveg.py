@@ -155,5 +155,57 @@ class TestOverlay(unittest.TestCase):
         self.assertIn("in (2)", f)          # 56: only 牧草地
 
 
+class TestTint(unittest.TestCase):
+    def setUp(self):
+        self.k = mapcells.cell_of(33.01041, 131.0565)
+        self.b = self.k.bounds()
+        c0, r0, c1, r1 = maprasters.worldcover_window(self.b)
+        self.mask = np.zeros((r1 - r0, c1 - c0), np.uint8)
+        self.mask[:, : (c1 - c0) // 2] = 1                           # the west half is grass
+        self.old = jpveg.VERSION, jpveg._mask_of
+        jpveg.VERSION = 1
+        jpveg._mask_of = lambda x, y: self.mask if (x, y) == (self.k.x, self.k.y) else None
+
+    def tearDown(self):
+        jpveg.VERSION, jpveg._mask_of = self.old
+
+    def test_grass_samples_the_mask(self):
+        lon0, lat0, lon1, lat1 = self.b
+        lat = np.full((1, 4), (lat0 + lat1) / 2)
+        lon = np.array([[lon0 + 0.1 * (lon1 - lon0), lon0 + 0.4 * (lon1 - lon0), lon0 + 0.6 * (lon1 - lon0),
+                         lon0 + 0.9 * (lon1 - lon0)]])
+        self.assertEqual(jpveg.grass(lat, lon).tolist(), [[1.0, 1.0, 0.0, 0.0]])
+        self.assertEqual(jpveg.grass(lat + 5.0, lon).sum(), 0.0)       # (a cell with no file: none)
+
+    def test_grass_none_without_data(self):
+        jpveg.VERSION = 0
+        self.assertEqual(jpveg.grass(np.array([33.0]), np.array([131.0])).tolist(), [0.0])
+
+    def test_upsample_bilinear(self):
+        g = np.array([[0, 1, 2], [0, 1, 2], [0, 1, 2]], np.float32)     # a ramp across 2 cells
+        out = jpveg.upsample(g, 4)
+        self.assertEqual(out.shape, (4, 4))
+        self.assertAlmostEqual(float(out[0, 0]), 0.25, places=5)         # texel 0's centre: 1/8 of the way
+        self.assertAlmostEqual(float(out[2, 3]), 1.75, places=5)
+        self.assertTrue((np.diff(out, axis=1) > 0).all())
+
+    def test_tint_greens_only_where_weighted(self):
+        rgb = np.full((8, 8, 3), (167, 159, 129), np.uint8)             # GSI's beige
+        ref = np.full((2, 2, 3), (49, 81, 44), np.uint8)                # Sentinel-2's green
+        w = np.zeros((8, 8), np.float32)
+        w[:, :4] = 1.0
+        out = jpveg.tint(rgb, ref, w).astype(int)
+        self.assertTrue((out[:, 4:] == rgb[:, 4:]).all())               # untouched
+        g = out[:, :4].reshape(-1, 3).mean(0)
+        self.assertGreater(g[1], g[0] + 20)                              # now clearly green
+        self.assertGreater(g[1], g[2] + 30)
+        self.assertIs(jpveg.tint(rgb, ref, np.zeros((8, 8), np.float32)), rgb)
+
+    def test_tint_key(self):
+        self.assertEqual(jpveg.tint_key()[0], "jpgrass")
+        jpveg.VERSION = 0
+        self.assertEqual(jpveg.tint_key(), ())
+
+
 if __name__ == "__main__":
     unittest.main()
