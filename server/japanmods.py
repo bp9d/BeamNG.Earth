@@ -37,3 +37,10 @@ def gsidem():
 def plateau_layer():
     """plateau_layer (PLATEAU's building footprints), or None when absent."""
     return _load("plateau_layer")
+
+
+def jpveg():
+    """jpveg (the Ministry of the Environment's grass polygons over WorldCover), or None when absent, off
+    (BNE_JPVEG=0) or without any converted data (japan/jpveg_converter.py)."""
+    mod = _load("jpveg")
+    return mod if mod is not None and getattr(mod, "VERSION", 0) > 0 else None

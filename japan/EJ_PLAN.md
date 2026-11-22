@@ -19,6 +19,7 @@
 | 立体交差ソルバ | `crossings.region()` = `gsidem.in_japan`。`grading` の入口は `_xs_any()` / `_cw_any()`、橋・線ごとに `_xsolve_here()` / `_cw_z_here()` が位置で判定。日本以外（BBox 内の韓国・ロシア含む）は上流と同じ |
 | 日本の範囲 | `japan/gsi_coverage.npz`（GSI `dem_png` z8 の有効画素、約 2 km 膨張。`japan/build_coverage.py` で再生成） |
 | PLATEAU 建物 | `mapdata._decoded_layer` でマージ。`versions()["plateau"]` は `japan/` があるときだけ。データは `BNE_PLATEAU_DATA` で別フォルダも可 |
+| 草地の土地被覆（2026-11-22、ブランチ `japan/landcover`、`japan/gsi-dem` の上） | WorldCover は日本の牧草地・草原を「畑」(40) と読む（阿蘇ミルクロード周辺、33.010 N 131.057 E のセルで草地 30 % / 畑 57 %）ため、`surface.py` が地面を土にしていた。環境省 1/25,000 現存植生図（Source Cooperative の全国 GeoParquet、CC BY 4.0、`https://data.source.coop/pacificspatial/vegetation-jp/parquet/jp_vegetation25000_en.parquet`）の草地ポリゴンを `japan/jpveg_converter.py --bbox S W N E`（`.venv` の Python、DuckDB の範囲読み）で z14 セルごとのマスク `japan/jpveg_data/14/<x>/<y>.npz`（WorldCover の 10 m 格子そのまま）にし、`japan/jpveg.py` が `mapdata._decoded_layer` で landcover を読むときに、WorldCover が 0・20・40・60 の画素だけ 30（草地）にする（森林・市街地・水・湿地・雪は WorldCover のまま: 植生図の調査年は 2000〜2007）。草地の凡例: 二次草原 (09/25/26/45)、自然草原 (21)、高茎草原 (07)、高山ハイデ (02)、雪田草原 (03)、牧草地 (56/02)。キャッシュ: `versions()["jpveg"]`（マニフェストの version、データがあるときだけ）。クレジット: `land:moe-vegetation`。`BNE_JPVEG=0` で無効。変換済みは阿蘇（32.75〜33.25 N 130.8〜131.4 E）だけ。全国変換は未実施 |
 | 未移植 | 旧ブランチの `grading.Plan.tunnel`（トンネルの計画が上の道路を引っ張る問題）。上流のトンネルネットワーク化・`open_tunnel`・`_over_tunnels` で解消している可能性が高いので、岡垣・福岡で再現確認してから判断する |
 
 ---

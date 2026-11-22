@@ -40,6 +40,7 @@ import dnp
 
 import colormatch as colormatchmod
 import dem as demmod
+import japanmods
 import polardem
 import weather as weathermod
 
@@ -115,7 +116,7 @@ FEATURES = {
     "map:Overture": "Overture Maps", "map:OpenStreetMap": "OpenStreetMap", "map:Microsoft ML Buildings": "Microsoft",
     "map:TomTom": "TomTom", "map:Esri Community Maps": "Esri", "map:Google Open Buildings": "Google",
     "map:USGS Lidar": "USGS Lidar", "map:doi:10.5281/zenodo.8174931": "Shi et al. (East Asia buildings)",
-    "land:esa-worldcover": "ESA WorldCover", "canopy:meta-wri-chm": "Meta & WRI",
+    "land:esa-worldcover": "ESA WorldCover", "land:moe-vegetation": "MoE Japan vegetation map", "canopy:meta-wri-chm": "Meta & WRI",
     "canopy:lidarbc-chm": "LidarBC (OGL-BC)",
     "sea:noaa": "NOAA NCEI", "bridge:nbi": "FHWA NBI", "bridge:wikidata": "Wikidata",
     "model:3dmr": "3D Model Repository (3dmr.eu)",
@@ -260,6 +261,9 @@ def feature_ids(conn):
                         ids |= {f"map:{d}" for d in ds if d}
                 elif pid == "esa-worldcover":
                     ids.add("land:esa-worldcover")
+                    jv = japanmods.jpveg()
+                    if jv is not None and jv.has_cell(key):     # (japan/jpveg.py's grass put into this cell's land cover)
+                        ids.add("land:moe-vegetation")
                 elif pid == "meta-wri-chm":
                     ids.add("canopy:meta-wri-chm")
                 elif pid == "lidarbc-chm":

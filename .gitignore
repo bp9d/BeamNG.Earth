@@ -36,3 +36,6 @@ server/earthfast.FAST-BUILD-do-not-commit
 # PLATEAU source zips and generated per-cell data (large; rebuild with japan/install_city.py)
 japan/plateau_data/
 japan/plateau/
+
+# Japan vegetation grass masks (converted by japan/jpveg_converter.py)
+japan/jpveg_data/

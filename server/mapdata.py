@@ -63,6 +63,7 @@ import dnp
 
 import geodesy
 import gradesep
+import japanmods
 import mapcells
 import mapgeom
 import maprasters
@@ -649,6 +650,9 @@ class MapData:
             v["street_edges"] = europewalks.VERSION
         if levelways.ON:
             v["levelways"] = levelways.VERSION
+        jv = japanmods.jpveg()
+        if jv is not None:                      # (Japan's vegetation grass over land cover: keyed only while converted)
+            v["jpveg"] = jv.VERSION
         return v
 
     def warm_manifests(self):
@@ -1255,6 +1259,10 @@ class MapData:
                 f.__dict__["_bnge_cell"] = (str(key), layer, json.dumps(self.versions(), sort_keys=True))
             else:
                 f = None if "missing" in arrays else _raster_from(arrays)
+                if layer == "landcover" and f is not None:
+                    jv = japanmods.jpveg()
+                    if jv is not None:          # (Japan's vegetation map's grass over WorldCover: japan/jpveg.py)
+                        f = jv.apply(key, f)
             entry = (f, prov, _nbytes(arrays))
             if remember:
                 self._remember(k, entry)
