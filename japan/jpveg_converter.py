@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert the Ministry of the Environment's 1/25,000 vegetation map (grass polygons only) into per-cell grass masks.
+"""Convert the Ministry of the Environment's 1/25,000 vegetation map (its grass and forest polygons) into per-cell masks.
 
     # Aso and its surroundings (a lat/lon box: south west north east), from the nationwide GeoParquet by range reads
     .venv/Scripts/python.exe japan/jpveg_converter.py --bbox 32.7 130.7 33.2 131.3
@@ -18,13 +18,15 @@ them, a minute or two, and the other columns from the groups with a hit).
 
 Output (what jpveg.py reads): japan/jpveg_data/<z>/<x>/<y>.npz with `mask`, a uint8 array on the pixel grid of
 maprasters.Rasters.worldcover(cell) (10 m, 12000 px per degree, the window of the cell's bounds), 1 where a grass polygon
-covers the pixel centre; and manifest.json, whose version goes up with every run (mapdata.versions() carries it, so the
+covers the pixel centre, and `forest`, the same grid with the forest's kind (jpveg.CONIFER / DECIDUOUS / EVERGREEN /
+MIXED, 0 elsewhere: the 3D trees' species groups are taken from it); and manifest.json, whose version goes up with every run (mapdata.versions() carries it, so the
 server rebuilds the changed cells on its next start). Run it with the server's own Python (.venv): it needs duckdb,
 numpy and Pillow.
 
-Which legend entries are grass (GRASS_LEGEND): 二次草原 (09, 25, 26, 45), 自然草原 (21), 高茎草原及び風衝草原 (07), 高山ハイデ及び風衝草原
+Which legend entries are grass (GRASS_LEGEND): 二次草原 (09, 25, 45), 自然草原 (21), 高茎草原及び風衝草原 (07), 高山ハイデ及び風衝草原
 (02), 雪田草原 (03) and 牧草地 (56/02). Not 湿原・河川・池沼植生 (wetland, reeds), not タケ・ササ群落 (43), not the golf
-courses (56/01: Overture draws those).
+courses (56/01: Overture draws those). The forests' kinds: FOREST_LEGEND (the conifer and mixed forests, the plantations by
+their tree, the deciduous and the evergreen broadleaf forests).
 """
 import argparse
 import datetime
@@ -47,7 +49,41 @@ DEFAULT_SOURCE = "https://data.source.coop/pacificspatial/vegetation-jp/parquet/
 ZOOM = 14                       # the map cells' zoom (mapcells.ZOOM)
 from jpveg import PPD  # noqa: E402
 # dai_c (the large legend class) -> None (all of its entries) or the chu_c values that count
-GRASS_LEGEND = {2: None, 3: None, 7: None, 9: None, 21: None, 25: None, 26: None, 45: None, 56: {2}}
+GRASS_LEGEND = {2: None, 3: None, 7: None, 9: None, 21: None, 25: None, 45: None, 56: {2}}
+# The forests' kinds (jpveg.CONIFER ...; what the 3D trees' groups are taken from): dai_c -> a kind, or {chu_c: kind}
+# for the plantations (54: the planted tree). Not the shrub, bamboo, wetland or bare classes (the canopy map's own
+# groups stay there).
+from jpveg import CONIFER, DECIDUOUS, EVERGREEN, MIXED  # noqa: E402
+FOREST_LEGEND = {
+    4: CONIFER, 5: CONIFER, 14: CONIFER, 15: CONIFER, 23: CONIFER, 28: CONIFER, 29: CONIFER, 38: CONIFER, 42: CONIFER,
+    6: DECIDUOUS, 8: DECIDUOUS, 11: DECIDUOUS, 13: DECIDUOUS, 16: DECIDUOUS, 17: DECIDUOUS, 18: DECIDUOUS,
+    22: DECIDUOUS, 30: DECIDUOUS, 31: DECIDUOUS, 32: DECIDUOUS, 41: DECIDUOUS,
+    27: EVERGREEN, 35: EVERGREEN, 36: EVERGREEN, 40: EVERGREEN,
+    12: MIXED,
+    54: {1: CONIFER, 2: CONIFER, 3: CONIFER, 4: CONIFER, 5: CONIFER, 6: CONIFER, 7: CONIFER, 8: CONIFER,
+         9: CONIFER, 10: CONIFER, 11: CONIFER, 12: DECIDUOUS, 13: EVERGREEN},
+}
+
+
+def classify(dai_c, chu_c):
+    """("grass", 1), ("forest", kind) or None for a legend entry (the codes as the file holds them: '01', '1', None)."""
+    try:
+        dai = int(dai_c)
+    except (TypeError, ValueError):
+        return None
+    try:
+        chu = int(chu_c)
+    except (TypeError, ValueError):
+        chu = None
+    if dai in GRASS_LEGEND:
+        chus = GRASS_LEGEND[dai]
+        if chus is None or chu in chus:
+            return ("grass", 1)
+        return None
+    f = FOREST_LEGEND.get(dai)
+    if isinstance(f, dict):
+        f = f.get(chu)
+    return ("forest", f) if f else None
 BATCH_MESHES = 24               # 2nd meshes per query batch (the masks of a batch are written, then freed)
 
 
@@ -91,10 +127,10 @@ def parse_wkb(b):
     return out
 
 
-def paint(canvases, polys):
-    """OR the polygons into the cell masks: canvases {(x, y): uint8 array of the cell's window}, created as needed.
-    Each polygon is drawn alone (outer ring set, holes cleared) and then OR-ed in, so a hole of one polygon never
-    clears another's pixels."""
+def paint(canvases, polys, code=1):
+    """Put `code` into the cell masks under the polygons: canvases {(x, y): uint8 array of the cell's window}, created
+    as needed. Each polygon is drawn alone (outer ring set, holes cleared) and then copied in, so a hole of one polygon
+    never clears another's pixels."""
     from PIL import Image, ImageDraw
     for outer, holes in polys:
         lon0, lat0 = outer.min(axis=0)
@@ -126,7 +162,8 @@ def paint(canvases, polys):
                 cv = canvases.get((cx, cy))
                 if cv is None:
                     cv = canvases[(cx, cy)] = np.zeros((r1 - r0, c1 - c0), np.uint8)
-                cv[pr0 - r0:pr1 - r0, pc0 - c0:pc1 - c0] |= m
+                win = cv[pr0 - r0:pr1 - r0, pc0 - c0:pc1 - c0]
+                win[m != 0] = code
 
 
 # ---------------------------------------------------------------------------------------------------- source
@@ -145,14 +182,9 @@ def meshes_of(bbox):
 
 
 def _legend_filter():
-    parts = []
-    for dai, chu in GRASS_LEGEND.items():
-        if chu is None:
-            parts.append(f"try_cast(dai_c as integer) = {dai}")
-        else:
-            parts.append(f"(try_cast(dai_c as integer) = {dai} and try_cast(chu_c as integer) in "
-                         f"({', '.join(map(str, sorted(chu)))}))")
-    return " or ".join(parts)
+    """SQL for the rows worth reading: the grass and forest dai_c classes (classify() decides the rest per row)."""
+    dai = sorted(set(GRASS_LEGEND) | set(FOREST_LEGEND))
+    return f"try_cast(dai_c as integer) in ({', '.join(map(str, dai))})"
 
 
 def read_polygons(con, source, meshes):
@@ -164,18 +196,25 @@ def read_polygons(con, source, meshes):
 
 
 # ---------------------------------------------------------------------------------------------------- output
-def write_cell(x, y, mask):
-    """Write (OR into an existing file) one cell's mask; True when the file holds any grass."""
+def write_cell(x, y, mask, forest=None):
+    """Write one cell's grass `mask` and `forest` kinds (uint8 arrays of the cell's window; None: none), merged into an
+    existing file (grass OR-ed, a forest kind put over where the new one has one); True when the file holds any."""
     path = os.path.join(DATA_DIR, str(ZOOM), str(x), f"{y}.npz")
+    shape = (mask if mask is not None else forest).shape
+    mask = np.zeros(shape, np.uint8) if mask is None else mask
+    forest = np.zeros(shape, np.uint8) if forest is None else forest
     if os.path.isfile(path):
         with np.load(path, allow_pickle=False) as z:
             old = z["mask"]
-        if old.shape == mask.shape:
+            old_f = z["forest"] if "forest" in z.files else None
+        if old.shape == shape:
             mask = mask | old
-    if not mask.any():
+            if old_f is not None and old_f.shape == shape:
+                forest = np.where(forest != 0, forest, old_f)
+    if not mask.any() and not forest.any():
         return False
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    np.savez_compressed(path, mask=mask)
+    np.savez_compressed(path, mask=mask, forest=forest)
     return True
 
 
@@ -205,23 +244,31 @@ def convert(bbox, source=DEFAULT_SOURCE, log=print):
     for i in range(0, len(meshes), BATCH_MESHES):
         batch = meshes[i:i + BATCH_MESHES]
         rows = read_polygons(con, source, batch)
-        canvases = {}
-        for _mesh, _dai, _chu, _year, wkb in rows:
-            if wkb is None:
+        grass, forest = {}, {}
+        n_grass = n_forest = 0
+        for _mesh, dai, chu, _year, wkb in rows:
+            kind = classify(dai, chu)
+            if wkb is None or kind is None:
                 continue
             try:
-                paint(canvases, parse_wkb(wkb))
-                polys_n += 1
+                if kind[0] == "grass":
+                    paint(grass, parse_wkb(wkb))
+                    n_grass += 1
+                else:
+                    paint(forest, parse_wkb(wkb), kind[1])
+                    n_forest += 1
             except (ValueError, struct.error) as e:
                 log(f"  a polygon skipped ({e})")
-        for (cx, cy), cv in canvases.items():
-            written += bool(write_cell(cx, cy, cv))
-        log(f"  meshes {batch[0]}..{batch[-1]}: {len(rows)} grass polygons, {len(canvases)} cells")
+        polys_n += n_grass + n_forest
+        for cx, cy in sorted(set(grass) | set(forest)):
+            written += bool(write_cell(cx, cy, grass.get((cx, cy)), forest.get((cx, cy))))
+        log(f"  meshes {batch[0]}..{batch[-1]}: {n_grass} grass and {n_forest} forest polygons, "
+            f"{len(set(grass) | set(forest))} cells")
     return written, polys_n
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Convert the MoE vegetation map's grass polygons to per-cell masks")
+    ap = argparse.ArgumentParser(description="Convert the MoE vegetation map's grass and forest polygons to per-cell masks")
     ap.add_argument("--bbox", nargs=4, type=float, metavar=("S", "W", "N", "E"), help="south west north east, degrees")
     ap.add_argument("--source", default=DEFAULT_SOURCE, help="the GeoParquet: a URL or a local file")
     ap.add_argument("--list", action="store_true", help="what is installed")

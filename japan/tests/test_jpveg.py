@@ -151,8 +151,96 @@ class TestOverlay(unittest.TestCase):
 
     def test_legend(self):
         f = conv._legend_filter()
-        self.assertIn("dai_c as integer) = 25", f)
-        self.assertIn("in (2)", f)          # 56: only 牧草地
+        self.assertIn("try_cast(dai_c as integer) in (", f)
+        for dai in (25, 54, 56, 42, 12):
+            self.assertIn(str(dai), f)
+        self.assertEqual(conv.classify("25", "02"), ("grass", 1))              # 二次草原
+        self.assertEqual(conv.classify("56", "02"), ("grass", 1))              # 牧草地
+        self.assertIsNone(conv.classify("56", "01"))                           # ゴルフ場・芝地: Overture's
+        self.assertIsNone(conv.classify("26", "00"))                           # 伐採跡地群落
+        self.assertEqual(conv.classify("54", "01"), ("forest", jpveg.CONIFER))     # スギ・ヒノキ・サワラ植林
+        self.assertEqual(conv.classify("54", "12"), ("forest", jpveg.DECIDUOUS))   # その他植林（落葉広葉樹）
+        self.assertEqual(conv.classify("54", "13"), ("forest", jpveg.EVERGREEN))
+        self.assertEqual(conv.classify("1", None), None)                           # (old code spellings: 1, not 01)
+        self.assertEqual(conv.classify("42", "01"), ("forest", jpveg.CONIFER))     # アカマツ群落
+        self.assertEqual(conv.classify("41", "01"), ("forest", jpveg.DECIDUOUS))   # コナラ群落
+        self.assertEqual(conv.classify("40", "01"), ("forest", jpveg.EVERGREEN))   # シイ・カシ二次林
+        self.assertEqual(conv.classify("12", "01"), ("forest", jpveg.MIXED))
+        self.assertIsNone(conv.classify("43", "02"))                               # タケ・ササ群落
+        self.assertIsNone(conv.classify(None, None))
+        self.assertEqual(conv.classify("4", "01"), ("forest", jpveg.CONIFER))      # (unpadded code)
+
+
+class TestForest(unittest.TestCase):
+    def setUp(self):
+        self.k = mapcells.cell_of(33.01041, 131.0565)
+        self.b = self.k.bounds()
+        c0, r0, c1, r1 = maprasters.worldcover_window(self.b)
+        self.forest = np.zeros((r1 - r0, c1 - c0), np.uint8)
+        w = c1 - c0
+        self.forest[:, : w // 4] = jpveg.CONIFER
+        self.forest[:, w // 4: w // 2] = jpveg.DECIDUOUS
+        self.forest[:, w // 2: 3 * w // 4] = jpveg.MIXED
+        self.mask = np.zeros_like(self.forest)
+        self.old = jpveg.VERSION, jpveg._mask_of
+        jpveg.VERSION = 3
+        jpveg._mask_of = lambda x, y: (self.mask, self.forest) if (x, y) == (self.k.x, self.k.y) else None
+
+    def tearDown(self):
+        jpveg.VERSION, jpveg._mask_of = self.old
+
+    def _lons(self):
+        lon0, lat0, lon1, lat1 = self.b
+        lat = np.full(4, (lat0 + lat1) / 2)
+        return lat, np.array([lon0 + f * (lon1 - lon0) for f in (0.1, 0.4, 0.6, 0.9)])
+
+    def test_forest_samples_kinds(self):
+        lat, lon = self._lons()
+        self.assertEqual(jpveg.forest(lat, lon).tolist(), [jpveg.CONIFER, jpveg.DECIDUOUS, jpveg.MIXED, 0])
+        self.assertEqual(jpveg.forest(lat + 5.0, lon).sum(), 0)
+
+    def test_old_file_without_forest(self):
+        jpveg._mask_of = lambda x, y: (self.mask, None)
+        lat, lon = self._lons()
+        self.assertEqual(jpveg.forest(lat, lon).sum(), 0)
+        self.assertEqual(jpveg.forest_tag(self.k.x, self.k.y), "")
+
+    def test_tag_only_for_cells_with_forest(self):
+        self.assertTrue(jpveg.forest_tag(self.k.x, self.k.y).startswith("-jpf"))
+        self.assertEqual(jpveg.forest_tag(self.k.x + 1, self.k.y), "")
+        jpveg.VERSION = 0
+        self.assertEqual(jpveg.forest_tag(self.k.x, self.k.y), "")
+
+    def test_groups(self):
+        lat, lon = self._lons()
+        CON, DEC, PALM = 1, 0, 5                                  # (group ids: only their identity matters)
+        group = np.array([DEC, CON, DEC, DEC], np.uint8)
+        is_tree = np.array([True, True, True, True])
+        u = np.array([0.9, 0.9, 0.2, 0.2])
+        out = jpveg.forest_groups(group, lat, lon, is_tree, u, CON, DEC)
+        # conifer forest -> conifer; deciduous forest -> deciduous (a conifer there turns); mixed: u < 0.5 conifer;
+        # no data (the last) stays
+        self.assertEqual(out.tolist(), [CON, DEC, CON, DEC])
+        self.assertEqual(group.tolist(), [DEC, CON, DEC, DEC])     # (the input is not changed)
+        # a regional group and a non-tree are left alone
+        g2 = np.array([PALM, DEC, DEC, DEC], np.uint8)
+        t2 = np.array([True, False, True, True])
+        out2 = jpveg.forest_groups(g2, lat, lon, t2, u, CON, DEC)
+        self.assertEqual(out2.tolist(), [PALM, DEC, CON, DEC])
+
+    def test_paint_code_overwrites(self):
+        canv = {}
+        lon0, lat0, lon1, lat1 = self.b
+        cx, cy = (lon0 + lon1) / 2, (lat0 + lat1) / 2
+        conv.paint(canv, [(np.array(square(cx, cy, 0.004)), [])], 1)
+        conv.paint(canv, [(np.array(square(cx + 0.002, cy, 0.004)), [])], 2)       # overlaps: the later wins
+        m = canv[(self.k.x, self.k.y)]
+        self.assertEqual(set(np.unique(m).tolist()), {0, 1, 2})
+        c0, r0, c1, r1 = maprasters.worldcover_window(self.b)
+        col_a = int((cx + 0.0005 + 180.0) * conv.PPD) - c0
+        col_b = int((cx + 0.003 + 180.0) * conv.PPD) - c0
+        row = int((90.0 - (cy + 0.002)) * conv.PPD) - r0
+        self.assertEqual((m[row, col_a], m[row, col_b]), (1, 2))
 
 
 class TestTint(unittest.TestCase):
@@ -164,7 +252,7 @@ class TestTint(unittest.TestCase):
         self.mask[:, : (c1 - c0) // 2] = 1                           # the west half is grass
         self.old = jpveg.VERSION, jpveg._mask_of
         jpveg.VERSION = 1
-        jpveg._mask_of = lambda x, y: self.mask if (x, y) == (self.k.x, self.k.y) else None
+        jpveg._mask_of = lambda x, y: (self.mask, None) if (x, y) == (self.k.x, self.k.y) else None
 
     def tearDown(self):
         jpveg.VERSION, jpveg._mask_of = self.old

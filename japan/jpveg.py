@@ -38,6 +38,7 @@ DATA_DIR = os.environ.get("BNE_JPVEG_DATA") or os.path.join(os.path.dirname(os.p
 ON = os.environ.get("BNE_JPVEG", "1") != "0"
 ZOOM = 14                               # the map cells' zoom (mapcells.ZOOM)
 PPD = 12000                             # WorldCover's pixels per degree (maprasters.WORLDCOVER_PPD)
+CONIFER, DECIDUOUS, EVERGREEN, MIXED = 1, 2, 3, 4      # the forest kinds a mask's `forest` array holds (0: none)
 GRASS = 30                              # WorldCover's grassland class: what the mask holds
 OVERRIDABLE = (0, 20, 40, 60)           # WorldCover classes a grass pixel replaces: no data, shrubland, cropland, bare
 
@@ -71,6 +72,7 @@ TINT_MIX = 0.9              # share of the way the photo's chroma goes to the (s
 TINT_CHROMA = 1.5           # the reference's chroma (distance from grey) times this: tone-mapped Sentinel-2 is dull
 TINT_LUM = 1.0              # the photo's brightness times this at full grass (its own detail stays)
 TINT_BLUR_PX = 1.0          # the reference's blur (its own texels)
+FOREST_KEY = 1              # bump when the forest kinds' use changes: the trees of the cells with forest data are rebuilt
 TINT_KEY = 1                # bump when the formula changes: far textures and block photos made with it are rebuilt
 
 
@@ -158,7 +160,7 @@ def apply(key, raster):
 
 
 # ---------------------------------------------------------------------------------------------------- photo tint
-_masks = OrderedDict()                  # (x, y) -> mask or None (a file looked for), the most recent MASKS_KEPT
+_masks = OrderedDict()                  # (x, y) -> (mask, forest or None) or None (a file looked for), the last MASKS_KEPT
 _masks_lock = threading.Lock()
 MASKS_KEPT = 64
 
@@ -172,7 +174,7 @@ def _mask_of(x, y):
     m = None
     try:
         with np.load(os.path.join(DATA_DIR, str(ZOOM), str(x), f"{y}.npz"), allow_pickle=False) as z:
-            m = z["mask"]
+            m = (z["mask"], z["forest"] if "forest" in z.files else None)
     except FileNotFoundError:
         pass
     except (OSError, ValueError, KeyError) as e:
@@ -202,11 +204,64 @@ def grass(lat, lon):
         m = _mask_of(x, y)
         if m is None:
             continue
+        m = m[0]
         sel = code == c
         c0, r0, _c1, _r1 = worldcover_window(cell_bounds(x, y))
         col = np.clip(np.floor((lon[sel] + 180.0) * PPD).astype(np.int64) - c0, 0, m.shape[1] - 1)
         row = np.clip(np.floor((90.0 - lat[sel]) * PPD).astype(np.int64) - r0, 0, m.shape[0] - 1)
         out[sel] = (m[row, col] != 0)
+    return out
+
+
+def forest(lat, lon):
+    """uint8 array (shape of lat / lon): the forest kind (CONIFER, DECIDUOUS, EVERGREEN, MIXED) of the vegetation map at
+    each point, 0 where it has none or the cell is not converted (or was converted before forests were). Nearest pixel."""
+    lat = np.asarray(lat, np.float64)
+    lon = np.asarray(lon, np.float64)
+    out = np.zeros(lat.shape, np.uint8)
+    if VERSION <= 0 or not lat.size:
+        return out
+    n = 1 << ZOOM
+    cx = np.clip(np.floor((lon / 360.0 + 0.5) * n), 0, n - 1).astype(np.int64)
+    ty = np.arcsinh(np.tan(np.radians(np.clip(lat, -85.05, 85.05))))
+    cy = np.clip(np.floor((0.5 - ty / (2 * np.pi)) * n), 0, n - 1).astype(np.int64)
+    code = cx * n + cy
+    for c in np.unique(code):
+        x, y = int(c // n), int(c % n)
+        m = _mask_of(x, y)
+        if m is None or m[1] is None:
+            continue
+        sel = code == c
+        c0, r0, _c1, _r1 = worldcover_window(cell_bounds(x, y))
+        f = m[1]
+        col = np.clip(np.floor((lon[sel] + 180.0) * PPD).astype(np.int64) - c0, 0, f.shape[1] - 1)
+        row = np.clip(np.floor((90.0 - lat[sel]) * PPD).astype(np.int64) - r0, 0, f.shape[0] - 1)
+        out[sel] = f[row, col]
+    return out
+
+
+def forest_tag(x, y):
+    """A cache-name suffix for a z14 cell's 3D trees (vegetation.py): "" unless the cell has forest data, else a tag with
+    the data's version, so a conversion rebuilds those cells' trees only (every other cell keeps its file)."""
+    if VERSION <= 0:
+        return ""
+    m = _mask_of(x, y)
+    return f"-jpf{FOREST_KEY}.{VERSION}" if m is not None and m[1] is not None else ""
+
+
+def forest_groups(group, lat, lon, is_tree, u, g_conifer, g_deciduous):
+    """The tree groups of the trees (`group`, uint8 per item; is_tree: the items that are trees) with the vegetation map's
+    kind where it has one: conifer / deciduous (evergreen broadleaf as deciduous: the stock shapes have no other),
+    mixed forest conifer for `u` (a hashed [0, 1) per item) below 0.5. Only the generic groups are replaced (not a
+    regional rule's: palms, eucalyptus, ...)."""
+    kind = forest(lat, lon)
+    if not kind.any():
+        return group
+    out = group.copy()
+    generic = np.isin(group, (g_conifer, g_deciduous)) & np.asarray(is_tree, bool)
+    out[generic & (kind == CONIFER)] = g_conifer
+    out[generic & np.isin(kind, (DECIDUOUS, EVERGREEN))] = g_deciduous
+    out[generic & (kind == MIXED)] = np.where(u[generic & (kind == MIXED)] < 0.5, g_conifer, g_deciduous)
     return out
 
 

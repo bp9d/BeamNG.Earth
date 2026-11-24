@@ -37,6 +37,7 @@ import dnp
 
 import mapcells
 import pacer
+import japanmods
 import staging
 
 log = logging.getLogger("earthd.vegetation")
@@ -361,7 +362,11 @@ class Vegetation:
 
     def _path(self, x, y):
         rel = getattr(self.md, "release", "x")
-        return os.path.join(self.dir, str(rel), str(x), f"{y}.npz") if self.dir else None
+        if not self.dir:
+            return None
+        jv = japanmods.jpveg()          # (a cell with Japan's forest kinds: its own cache name, japan/jpveg.py)
+        tag = jv.forest_tag(x, y) if jv is not None else ""
+        return os.path.join(self.dir, str(rel) + tag, str(x), f"{y}.npz")
 
     def _load(self, x, y):
         p = self._path(x, y)
@@ -512,6 +517,9 @@ class Vegetation:
         group = np.where(is_tree, np.where(conifer, G_CONIFER, G_DECIDUOUS), G_SHRUB).astype(np.uint8)
         group = regional(group, th, tlat, tlon, lcls, _hash01(gx, gy, 7),
                          riparian=None if near_water is None else near_water[jj, ii])
+        jv = japanmods.jpveg()
+        if jv is not None:              # (Japan's vegetation map's forests: conifer / broadleaf plantations and forests)
+            group = jv.forest_groups(group, tlat, tlon, is_tree, _hash01(gx, gy, 8), G_CONIFER, G_DECIDUOUS)
         kind = np.where(is_tree, KIND_TREE, KIND_BUSH).astype(np.uint8)
         jitter = chm.dx * 0.5
         tlon2, tlat2 = _to4326(mx[ii] + (u3 - 0.5) * jitter, my[jj] + (u4 - 0.5) * jitter)
