@@ -17,6 +17,8 @@ Metres, Z up, ground origin.
 - bne_jp_monorail_pier_a3 / a6 / a9 / a12 / a15: an offset pier beside the street (japan/monorail.py: where the beam
   is over a carriageway): the column at the origin, its cross arm along +X out to the beam's axis 3 to 15 m away (the
   long ones deeper; monorail.py pairs them from both kerbs where it can, a gate over a wide street).
+- bne_jp_monorail_pier_t4 / t5 / t6 / t7: a double track's T pier (japan/monorail.py: one column between the two
+  lines, its cap along X under both beams, their axes up to 4 / 5 / 6 / 7 m apart).
 """
 import json
 import math
@@ -53,6 +55,7 @@ BEAM_HALF = (0.425, 0.80)       # half width, half height (a straddle beam ~0.85
 PIER_H = 9.5                    # ground to the beam's underside
 PIER_ARMS = (3, 6, 9, 12, 15)   # the offset piers' arms (m, column to beam: monorail.PIER_ARMS)
 LONG_ARM = 9                    # longer arms are deeper (a girder over a wide street)
+TWIN_SPANS = (4, 5, 6, 7)       # the T piers' spans (m between the beams' axes: monorail.TWIN_SPANS)
 
 
 def ring(r, z, segs, cx=0.0, cy=0.0):
@@ -154,6 +157,19 @@ def arm_pier(arm):
     return build
 
 
+def twin_pier(span):
+    def build(detail):
+        m = Mesh(12)
+        segs = 16 if detail == 0 else 10 if detail == 1 else 6
+        hx = span / 2.0 + 0.9                                                             # (past each beam's side)
+        column(m, CONCRETE, 0.0, PIER_H - 1.3, 0.9, 0.75, segs)
+        m.box(CONCRETE, (0.0, 0.0, PIER_H - 0.6), (hx, 0.8, 0.6))                         # the cap under both beams
+        if detail < 2:                                                                    # (its haunch over the column)
+            m.box(CONCRETE, (0.0, 0.0, PIER_H - 1.6), (1.4, 0.8, 0.4))
+        return m
+    return build
+
+
 def signal_lit(detail):
     m = signal(detail, lit=True)
     m.rgb = [(1.0, 1.0, 1.0)] * len(m.p)                   # (the material's vertColor / vertColorEmissive: full)
@@ -163,6 +179,7 @@ def signal_lit(detail):
 MODELS = {"bne_jp_signal": (signal, signal_collision), "bne_jp_signal_lit": (signal_lit, signal_collision), "bne_jp_monorail_beam": (beam, beam_collision),
           "bne_jp_monorail_pier": (pier, pier_collision)}
 MODELS.update({"bne_jp_monorail_pier_a%d" % a: (arm_pier(float(a)), pier_collision) for a in PIER_ARMS})
+MODELS.update({"bne_jp_monorail_pier_t%d" % a: (twin_pier(float(a)), pier_collision) for a in TWIN_SPANS})
 
 
 def materials(out):

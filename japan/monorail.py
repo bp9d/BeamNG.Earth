@@ -12,7 +12,12 @@ The piers stand off the drawn carriageways (the user, 2026-11-27: "支柱が道�
 two tracks by Heiwadori station run 10 m apart, each 2.5 m off a carriageway's middle line): a pier on one slides along
 the line up to PIER_SLIDE m, else stands beside the road with a cross arm out to the beam (PIER_ARMS, the straddle
 lines' offset piers over streets; one longer than LONG_ARM paired with one from the other kerb where it can stand
-there, a gate over a wide street), else is left out (the beam spans on). The pieces sit at fixed arc lengths from each
+there, a gate over a wide street), else is left out (the beam spans on).
+
+A double track (two lines TWIN_MIN to TWIN_MAX m apart and parallel: OSM maps each track) stands on one T pier between
+them, as the Kitakyushu line does: the line with the lesser id places it at the midpoint of its pier spot and the other
+line's nearest point (slid along as above where that is on a carriageway), the other line places none there; where no
+T pier stands clear, each line's own pier (the lesser id's row places both). The pieces sit at fixed arc lengths from each
 line's first point, so every tile and anchor makes the same ones. Monorails outside Japan are left as upstream has them
 (none).
 
@@ -29,6 +34,10 @@ PIER_ARMS = (3.0, 6.0, 9.0, 12.0, 15.0)     # build_jp_props.PIER_ARMS: the offs
                                             # 12 / 15: south of Kokura station the drawn street ran 10 m and more
                                             # either side of both lines, four piers in a row left out)
 LONG_ARM = 9.0                  # a longer arm is paired with one from the other kerb where that stands (a gate)
+TWIN_SPANS = (4.0, 5.0, 6.0, 7.0)   # build_jp_props.TWIN_SPANS: the T piers' spans (beam axis to beam axis)
+G_PIER_TWIN = {a: "jp_monorail_pier_t%d" % a for a in TWIN_SPANS}
+TWIN_MIN, TWIN_MAX = 2.5, TWIN_SPANS[-1]    # m between two lines making a double track ...
+TWIN_COS = math.cos(math.radians(15.0))     # ... running this parallel
 G_PIER_ARM = {a: "jp_monorail_pier_a%d" % a for a in PIER_ARMS}
 BEAM_LEN = 10.0                 # build_jp_props.BEAM_LEN
 BEAM_H = 1.6                    # the beam's height (its catalog height)
@@ -202,9 +211,60 @@ def _pier_at(xy, s, total, at, clear):
     return None
 
 
-def line_rows(xy, ground, box, clear=None):
+class _Line:
+    def __init__(self, fid, xy):
+        self.fid, self.xy = fid, np.asarray(xy, np.float64)
+        self.s = np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(self.xy, axis=0).T))))
+        self.total = float(self.s[-1])
+
+    def nearest(self, p):
+        """(distance, point, unit tangent, arc length) of the line's point nearest p."""
+        a, b = self.xy[:-1], self.xy[1:]
+        d = b - a
+        L = np.einsum("ij,ij->i", d, d)
+        t = np.clip(np.einsum("ij,ij->i", p - a, d) / np.where(L > 0, L, 1.0), 0.0, 1.0)
+        q = a + t[:, None] * d
+        dist = np.hypot(*(p - q).T)
+        i = int(np.argmin(dist))
+        n = math.sqrt(float(L[i])) or 1.0
+        return float(dist[i]), q[i], d[i] / n, float(self.s[i] + t[i] * n)
+
+
+def _twin(p, tan, fid, others):
+    """(other line, its point q, its arc length) of the double track's other line at p (tangent tan), or None."""
+    best = None
+    for o in others:
+        if o.fid == fid or o.total < 1.0:
+            continue
+        d, q, ot, u = o.nearest(p)
+        if TWIN_MIN <= d <= TWIN_MAX and abs(float(tan @ ot)) >= TWIN_COS and (best is None or d < best[0]):
+            best = (d, o, q, u)
+    return None if best is None else best[1:]
+
+
+def _twin_pier(xy, s, total, at, o, clear):
+    """[(group, x, y, yaw)]: the T pier between the line (at arc length at) and the other line o, slid along the line
+    as _pier_at's; None where its column stands on no clear spot."""
+    for margin in ((None,) if clear is None else (PIER_CLEAR, PIER_CLEAR_MIN)):
+        for d in (0.0,) + tuple(v for m in PIER_SLIDE for v in (m, -m)):
+            u = at + d
+            if u < 0.0 or u > total:
+                continue
+            p = _at(xy, s, np.array([u]))[0]
+            dist, q, _t, _u = o.nearest(p)
+            if not TWIN_MIN <= dist <= TWIN_MAX:
+                continue
+            c = (p + q) / 2.0
+            if margin is None or clear(c, margin):
+                v = q - p
+                span = next(a for a in TWIN_SPANS if a >= dist - 1e-9)
+                return [(G_PIER_TWIN[span], c, math.degrees(math.atan2(v[1], v[0])) % 360.0)]
+    return None
+
+
+def line_rows(xy, ground, box, clear=None, fid=None, others=()):
     """The rows of one line (xy (k, 2) in the tile's frame; ground(xy (m, 2)) -> heights), its pieces in box only;
-    clear(p) -> may a column stand at p (None: anywhere)."""
+    clear(p) -> may a column stand at p (None: anywhere); others: [_Line] (the lines round it: double tracks)."""
     seg = np.hypot(*np.diff(xy, axis=0).T)
     s = np.concatenate(([0.0], np.cumsum(seg)))
     total = float(s[-1])
@@ -234,7 +294,22 @@ def line_rows(xy, ground, box, clear=None):
     for (px, py), at in zip(p, piers):
         if not (x0 <= px < x1 and y0 <= py < y1):     # (the nominal spot owns it: one tile whatever the slide)
             continue
-        for g, c, yaw in _pier(xy, s, total, float(at), clear) or ():
+        got = None
+        if others:
+            i = min(max(int(np.searchsorted(s, at)), 1), len(xy) - 1)
+            tan = xy[i] - xy[i - 1]
+            tan = tan / (float(np.hypot(*tan)) or 1.0)
+            tw = _twin(np.array([px, py]), tan, fid, others)
+            if tw is not None:
+                o, _q, ou = tw
+                if str(o.fid) < str(fid):             # (the other line's row places this one)
+                    continue
+                got = _twin_pier(xy, s, total, float(at), o, clear)
+                if got is None:                         # (no T pier: each line's own)
+                    got = (_pier(xy, s, total, float(at), clear) or []) + (_pier(o.xy, o.s, o.total, ou, clear) or [])
+        if got is None:
+            got = _pier(xy, s, total, float(at), clear)
+        for g, c, yaw in got or ():
             rows.append([g, round(float(c[0]), 2), round(float(c[1]), 2), round(float(np.interp(at, ss, gs)), 2),
                          round(yaw, 1), 1.0, PIER_H, 0.0])
     return rows
@@ -256,9 +331,10 @@ def rows(frame, md, box, elev):
 
     def ground(xy):
         return busstationmesh.ground(frame, elev, xy)
+    others = [_Line(fid, xy) for fid, xy in lines]
     out = []
-    for _fid, xy in lines:
-        out += line_rows(xy, ground, box, clear)
+    for fid, xy in lines:
+        out += line_rows(xy, ground, box, clear, fid, others)
     return out
 
 

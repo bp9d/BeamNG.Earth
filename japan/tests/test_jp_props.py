@@ -217,6 +217,51 @@ class MonorailTest(unittest.TestCase):
         self.assertEqual([r[0] for r in piers], [monorail.G_PIER_ARM[12.0]])
         self.assertAlmostEqual(piers[0][2], 11.0)
 
+    def _pair(self, gap=5.0):
+        A = np.array([[0.0, 0.0], [100.0, 0.0]])
+        B = np.array([[0.0, gap], [100.0, gap]])
+        return A, B, [monorail._Line("a", A), monorail._Line("b", B)]
+
+    def test_double_track_on_t_piers(self):
+        A, B, lines = self._pair()
+        box = (-1e3, -1e3, 1e3, 1e3)
+        ra = monorail.line_rows(A, self._flat, box, None, "a", lines)
+        rb = monorail.line_rows(B, self._flat, box, None, "b", lines)
+        piers = [r for r in ra + rb if r[0] not in (monorail.G_BEAM,)]
+        self.assertEqual({r[0] for r in piers}, {monorail.G_PIER_TWIN[5.0]})
+        self.assertEqual([(r[1], r[2]) for r in piers], [(15.0, 2.5), (45.0, 2.5), (75.0, 2.5)])
+        self.assertTrue(all(r[4] == 90.0 for r in piers))                 # (the cap across both lines)
+        self.assertEqual(len([r for r in rb if r[0] == monorail.G_BEAM]), 10)  # (the other line's beams kept)
+
+    def test_double_track_t_pier_off_the_street(self):
+        A, B, lines = self._pair()
+        clear = self._road((15.0, -50.0), (15.0, 50.0), 4.0)              # a street across both lines
+        piers = [r for r in monorail.line_rows(A, self._flat, (-1e3, -1e3, 1e3, 1e3), clear, "a", lines)
+                 if r[0] != monorail.G_BEAM]
+        self.assertEqual([(r[0], r[1], r[2]) for r in piers if r[1] < 30], [(monorail.G_PIER_TWIN[5.0], 21.0, 2.5)])
+
+    def test_double_track_without_t_pier_each_own(self):
+        A, B, lines = self._pair()
+        clear = self._road((-50.0, 2.5), (150.0, 2.5), 1.5)               # a carriageway between the lines
+        piers = [r for r in monorail.line_rows(A, self._flat, (-1e3, -1e3, 1e3, 1e3), clear, "a", lines)
+                 if r[0] != monorail.G_BEAM]
+        self.assertEqual([(r[0], r[2]) for r in piers if r[1] < 30], [(monorail.G_PIER, 0.0), (monorail.G_PIER, 5.0)])
+        rb = monorail.line_rows(B, self._flat, (-1e3, -1e3, 1e3, 1e3), clear, "b", lines)
+        self.assertEqual({r[0] for r in rb}, {monorail.G_BEAM})
+
+    def test_lines_far_apart_not_a_double_track(self):
+        A, B, lines = self._pair(gap=20.0)
+        rb = monorail.line_rows(B, self._flat, (-1e3, -1e3, 1e3, 1e3), None, "b", lines)
+        self.assertEqual(len([r for r in rb if r[0] == monorail.G_PIER]), 3)
+
+    def test_twin_pier_models(self):
+        import build_jp_props as b
+        for a in b.TWIN_SPANS:
+            m = b.twin_pier(float(a))(0)
+            self.assertGreaterEqual(max(p[0] for p in m.p), a / 2 + 0.425)   # (under each beam, its half width past)
+            self.assertLessEqual(min(p[0] for p in m.p), -a / 2 - 0.425)
+            self.assertIn(float(a), monorail.G_PIER_TWIN)
+
     def test_station_lifted_over_the_street(self):
         mh, at = monorail.station({"height": float("nan"), "roof_shape": "gabled"}, 800.0)
         self.assertEqual(mh, monorail.STATION_FLOOR_M)

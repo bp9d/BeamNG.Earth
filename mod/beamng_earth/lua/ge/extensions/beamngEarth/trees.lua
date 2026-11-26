@@ -269,6 +269,11 @@ M.CATALOG = {
   jp_monorail_pier_a9 = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier_a9', 9.5 } },
   jp_monorail_pier_a12 = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier_a12', 9.5 } },
   jp_monorail_pier_a15 = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier_a15', 9.5 } },
+  -- (a double track's T piers, the beams 4 to 7 m apart)
+  jp_monorail_pier_t4 = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier_t4', 9.5 } },
+  jp_monorail_pier_t5 = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier_t5', 9.5 } },
+  jp_monorail_pier_t6 = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier_t6', 9.5 } },
+  jp_monorail_pier_t7 = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier_t7', 9.5 } },
   pole = { { '/levels/automation_test_track/art/shapes/objects/s_powerpole_3wire', 9.2 } },
   -- optional French demo (server poleprofiles.py): original mesh, three LODs, one lean collision hull
   pole_concrete_recessed = { { '/levels/beamng_earth/art/shapes/beamngEarth/regional_poles/bne_pole_concrete_recessed', 8.5 } },
@@ -549,6 +554,7 @@ M.GROUP_MAX_M.jp_signal = 500      -- (as the stock boom)
 M.GROUP_MAX_M.jp_monorail_beam, M.GROUP_MAX_M.jp_monorail_pier = 2500, 1500
 M.GROUP_MAX_M.jp_monorail_pier_a3, M.GROUP_MAX_M.jp_monorail_pier_a6, M.GROUP_MAX_M.jp_monorail_pier_a9 = 1500, 1500, 1500
 M.GROUP_MAX_M.jp_monorail_pier_a12, M.GROUP_MAX_M.jp_monorail_pier_a15 = 1500, 1500
+for _, t in ipairs({ 't4', 't5', 't6', 't7' }) do M.GROUP_MAX_M['jp_monorail_pier_' .. t] = 1500 end
 M.NO_COLLIDE.jp_monorail_beam = true   -- (9.5 m up)
 M.ONE_SPELLING.jp_signal = true
 M.GROUP_MAX_M.jp_stop, M.ONE_SPELLING.jp_stop = 300, true      -- (as the stock stop sign)
