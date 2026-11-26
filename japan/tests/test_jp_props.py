@@ -69,6 +69,50 @@ class MonorailTest(unittest.TestCase):
         self.assertTrue(all(b >= a for a, b in zip(z, z[1:])))
         self.assertTrue(all(b - a < 1.0 for a, b in zip(z, z[1:])))       # no steps
 
+    def _road(self, a, b, half):
+        return monorail.clear_of((np.array([a], float), np.array([b], float), np.array([half], float)))
+
+    def test_pier_slides_off_a_crossing_street(self):
+        xy = np.array([[0.0, 0.0], [40.0, 0.0]])
+        clear = self._road((15.0, -50.0), (15.0, 50.0), 4.0)        # a street across the line at the pier's spot
+        piers = [r for r in monorail.line_rows(xy, self._flat, (-1e3, -1e3, 1e3, 1e3), clear) if r[0] != monorail.G_BEAM]
+        self.assertEqual([(r[0], r[1]) for r in piers], [(monorail.G_PIER, 21.0)])
+
+    def test_pier_beside_a_street_under_the_beam(self):
+        xy = np.array([[0.0, 0.0], [40.0, 0.0]])
+        clear = self._road((-50.0, 1.0), (90.0, 1.0), 3.5)          # the carriageway under the beam, 1 m off its axis
+        piers = [r for r in monorail.line_rows(xy, self._flat, (-1e3, -1e3, 1e3, 1e3), clear) if r[0] != monorail.G_BEAM]
+        self.assertEqual(len(piers), 1)
+        g, x, y, _z, yaw = piers[0][:5]
+        self.assertEqual(g, monorail.G_PIER_ARM[6.0])               # (3.5 m out: the 6 m arm reaches)
+        self.assertAlmostEqual(x, 15.0)
+        self.assertAlmostEqual(y, -3.5)
+        self.assertAlmostEqual(yaw, 90.0)                           # (the arm toward the beam)
+        self.assertTrue(clear(np.array([x, y])))
+
+    def test_no_pier_where_none_stands_clear(self):
+        xy = np.array([[0.0, 0.0], [40.0, 0.0]])
+        clear = self._road((-50.0, 0.0), (90.0, 0.0), 12.0)
+        rows = monorail.line_rows(xy, self._flat, (-1e3, -1e3, 1e3, 1e3), clear)
+        self.assertEqual({r[0] for r in rows}, {monorail.G_BEAM})
+
+    def test_station_lifted_over_the_street(self):
+        mh, at = monorail.station({"height": float("nan"), "roof_shape": "gabled"}, 800.0)
+        self.assertEqual(mh, monorail.STATION_FLOOR_M)
+        self.assertGreater(at["height"], monorail.PIER_H + monorail.BEAM_H)
+        self.assertEqual(at["roof_shape"], "flat")
+        self.assertIsNone(monorail.station({"height": float("nan")}, 20000.0))     # (a station building: Kokura)
+        self.assertIsNone(monorail.station({"height": 40.0}, 800.0))
+
+    def test_arm_pier_models(self):
+        import build_jp_props as b
+        for a in b.PIER_ARMS:
+            self.assertIn(float(a), monorail.G_PIER_ARM)
+            m = b.arm_pier(float(a))(0)
+            xs = [p[0] for p in m.p]
+            self.assertGreaterEqual(max(xs), a)                      # (the arm reaches the beam's axis at +X)
+            self.assertAlmostEqual(max(p[2] for p in m.p), monorail.PIER_H)
+
     def test_outside_japan_none(self):
         self.assertEqual(monorail.rows(geodesy.EnuFrame(36.17, -115.15, 0.0), object(), (0, 0, 10, 10), None), [])
 

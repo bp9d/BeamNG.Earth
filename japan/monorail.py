@@ -5,41 +5,61 @@ japan/build_jp_props.py's pieces: a track beam every BEAM_LEN m (the chord of th
 its underside PIER_H over the ground smoothed along the line) and a pier every PIER_STEP m.
 
     rows(frame, md, box, elev) -> [[group, x, y, z, yaw, scale, height, rank]] of the road tile box's own points
+    tile_lines(frame, road_layers, x0, y0) -> the monorail lines near a building tile (buildings' station lift)
+    station(ring, at, area) -> (min_height, attrs) of a footprint the lines run through, lifted over the street
 
-The pieces sit at fixed arc lengths from each line's first point, so every tile and anchor makes the same ones.
-Monorails outside Japan are left as upstream has them (none). Stations and the lines' ends inside buildings are not
-told apart (the beam runs on through a station's building, as at Kokura).
+The piers stand off the drawn carriageways (the user, 2026-11-27: "支柱が道路の真ん中に立っていたりします"; OSM's
+two tracks by Heiwadori station run 10 m apart, each 2.5 m off a carriageway's middle line): a pier on one slides along
+the line up to PIER_SLIDE m, else stands beside the road with a cross arm out to the beam (PIER_ARMS, the straddle
+lines' offset piers over streets), else is left out (the beam spans on). The pieces sit at fixed arc lengths from each
+line's first point, so every tile and anchor makes the same ones. Monorails outside Japan are left as upstream has them
+(none).
+
+A footprint a line runs through ROAD_THROUGH_M (a station over the street, mapped as a plain building with no height:
+Heiwadori's 18 x 44 m stood on the ground across both carriageways) is lifted to STATION_FLOOR_M, its top at least
+STATION_TOP_M (the beam runs through it); a large or tall one (a terminal in a station building: Kokura) stays.
 """
 import math
 
 import numpy as np
 
 G_BEAM, G_PIER = "jp_monorail_beam", "jp_monorail_pier"
+PIER_ARMS = (3.0, 6.0, 9.0)     # build_jp_props.PIER_ARMS: the offset piers' arm lengths (column to beam)
+G_PIER_ARM = {a: "jp_monorail_pier_a%d" % a for a in PIER_ARMS}
 BEAM_LEN = 10.0                 # build_jp_props.BEAM_LEN
 BEAM_H = 1.6                    # the beam's height (its catalog height)
 PIER_H = 9.5                    # build_jp_props.PIER_H: ground to the beam's underside (its catalog height)
 PIER_STEP = 30.0
+PIER_SLIDE = (2.0, 4.0, 6.0)    # m along the line a pier on a carriageway is tried at, either way, before an arm
+PIER_CLEAR = 0.95               # m from a carriageway's drawn edge to a column's axis (its radius 0.75 and a kerb: a
+                                # 2 m median holds one, as by Kokura station)
+PIER_SIDE_STEP = 0.25           # m: the column's offset from the beam tried in these steps, up to the longest arm
+DRIVE = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street",
+         "service"}
 SAMPLE_M = 10.0                 # the ground is read this often along the line ...
 SMOOTH_N = 4                    # ... and averaged over this many samples either side
 PAD_M = 60.0                    # the cells read round the tile
 
+ROAD_THROUGH_M = 15.0           # (buildings.ROAD_THROUGH_M)
+STATION_FLOOR_M = 6.0           # a station's underside over the street
+STATION_TOP_M = PIER_H + BEAM_H + 4.0
+STATION_MAX_M2 = 4000.0         # larger: a station building with the terminal in it (Kokura), left as mapped
+STATION_MAX_H = 25.0            # ... or a mapped height over this
 
-def _lines(frame, md, box):
-    """[(id, (k, 2) xy)] of the monorail lines of the cells round the tile, in Japan, each once."""
+
+def _in_japan(frame, x, y):
     import japanmods
-    import mapcells
     g = japanmods.gsidem()
-    if g is None or md is None:
-        return []
-    x0, y0, x1, y1 = (float(v) for v in box)
-    xs = np.array([x0 - PAD_M, x1 + PAD_M, x0 - PAD_M, x1 + PAD_M])
-    ys = np.array([y0 - PAD_M, y0 - PAD_M, y1 + PAD_M, y1 + PAD_M])
-    la, lo, _ = frame.enu_to_geodetic(xs, ys, np.zeros(4))
-    if not g.in_japan(float(np.mean(la)), float(np.mean(lo))):
-        return []
-    out, seen = [], set()
-    for key in mapcells.cells_for_bbox(float(la.min()), float(lo.min()), float(la.max()), float(lo.max())):
-        f = md.cell(key, ("roads",)).layers.get("roads")
+    if g is None:
+        return False
+    la, lo, _ = frame.enu_to_geodetic(np.array([float(x)]), np.array([float(y)]), np.zeros(1))
+    return bool(g.in_japan(float(la[0]), float(lo[0])))
+
+
+def _layer_lines(frame, layers, seen):
+    """[(id, (k, 2) xy)] of the monorail lines of the road layers, each id once (seen)."""
+    out = []
+    for f in layers:
         if f is None or not len(f):
             continue
         sub, cls = f.attrs.get("subtype"), f.attrs.get("class")
@@ -62,12 +82,104 @@ def _lines(frame, md, box):
     return out
 
 
+def _road_segments(frame, layers, seen):
+    """(a (m, 2), b (m, 2), half (m,)) of the drawn car roads of the road layers (roads.road_specs' widths), each id
+    once (seen)."""
+    import roads as roadsmod
+    A, B, H = [], [], []
+    for f in layers:
+        if f is None or not len(f):
+            continue
+        sub, cls = f.attrs.get("subtype"), f.attrs.get("class")
+        if sub is None or cls is None:
+            continue
+        specs = None
+        for i in range(len(f)):
+            c = str(cls[i])
+            if sub[i] != "road" or not (c in DRIVE or c.endswith("_link")) or f.ids[i] in seen:
+                continue
+            if specs is None:
+                specs = roadsmod.road_specs(f)
+            sp = specs[i] if i < len(specs) else None
+            if sp is None or not np.isfinite(sp.width) or sp.width <= 0:
+                continue
+            seen.add(f.ids[i])
+            for part in f.parts(i):
+                for ringll in part:
+                    ll = np.asarray(ringll, np.float64)
+                    if len(ll) < 2:
+                        continue
+                    e, n, _ = frame.geodetic_to_enu(ll[:, 1], ll[:, 0], np.zeros(len(ll)))
+                    xy = np.stack([np.asarray(e, np.float64), np.asarray(n, np.float64)], 1)
+                    A.append(xy[:-1])
+                    B.append(xy[1:])
+                    H.append(np.full(len(xy) - 1, float(sp.width) / 2.0))
+    if not A:
+        return np.zeros((0, 2)), np.zeros((0, 2)), np.zeros(0)
+    return np.concatenate(A), np.concatenate(B), np.concatenate(H)
+
+
+def clear_of(segs):
+    """clear(p (2,)) -> is a column at p PIER_CLEAR off every carriageway of segs (a, b, half)?"""
+    a, b, half = segs
+
+    def clear(p):
+        if not len(a):
+            return True
+        d = b - a
+        L = np.einsum("ij,ij->i", d, d)
+        t = np.clip(np.einsum("ij,ij->i", p - a, d) / np.where(L > 0, L, 1.0), 0.0, 1.0)
+        q = a + t[:, None] * d
+        return bool((np.hypot(*(p - q).T) - half >= PIER_CLEAR).all())
+    return clear
+
+
+def _cells_layers(frame, md, box):
+    import mapcells
+    x0, y0, x1, y1 = (float(v) for v in box)
+    xs = np.array([x0 - PAD_M, x1 + PAD_M, x0 - PAD_M, x1 + PAD_M])
+    ys = np.array([y0 - PAD_M, y0 - PAD_M, y1 + PAD_M, y1 + PAD_M])
+    la, lo, _ = frame.enu_to_geodetic(xs, ys, np.zeros(4))
+    return [md.cell(key, ("roads",)).layers.get("roads")
+            for key in mapcells.cells_for_bbox(float(la.min()), float(lo.min()), float(la.max()), float(lo.max()))]
+
+
 def _at(xy, s, at):
     return np.stack([np.interp(at, s, xy[:, 0]), np.interp(at, s, xy[:, 1])], 1)
 
 
-def line_rows(xy, ground, box):
-    """The rows of one line (xy (k, 2) in the tile's frame; ground(xy (m, 2)) -> heights), its pieces in box only."""
+def _pier(xy, s, total, at, clear):
+    """(group, x, y, yaw) of the pier for arc length at: under the beam, slid along the line, or beside the road on an
+    arm (its yaw from the column toward the beam); None where none stands clear."""
+    def tangent(u):
+        i = min(max(int(np.searchsorted(s, u)), 1), len(xy) - 1)
+        d = xy[i] - xy[i - 1]
+        n = float(np.hypot(*d))
+        return d / n if n > 1e-9 else np.array([1.0, 0.0])
+    for d in (0.0,) + tuple(v for m in PIER_SLIDE for v in (m, -m)):
+        u = at + d
+        if u < 0.0 or u > total:
+            continue
+        p = _at(xy, s, np.array([u]))[0]
+        if clear is None or clear(p):
+            t = tangent(u)
+            return G_PIER, p, math.degrees(math.atan2(t[1], t[0])) % 360.0
+    p = _at(xy, s, np.array([at]))[0]
+    t = tangent(at)
+    nrm = np.array([-t[1], t[0]])
+    for off in np.arange(2 * PIER_SIDE_STEP, PIER_ARMS[-1] + 1e-9, PIER_SIDE_STEP):
+        for side in (1.0, -1.0):
+            c = p + side * float(off) * nrm
+            if clear(c):
+                v = -side * nrm                     # (column to beam: the shortest arm reaching it, its end past)
+                arm = next(a for a in PIER_ARMS if a >= off - 1e-9)
+                return G_PIER_ARM[arm], c, math.degrees(math.atan2(v[1], v[0])) % 360.0
+    return None
+
+
+def line_rows(xy, ground, box, clear=None):
+    """The rows of one line (xy (k, 2) in the tile's frame; ground(xy (m, 2)) -> heights), its pieces in box only;
+    clear(p) -> may a column stand at p (None: anywhere)."""
     seg = np.hypot(*np.diff(xy, axis=0).T)
     s = np.concatenate(([0.0], np.cumsum(seg)))
     total = float(s[-1])
@@ -95,26 +207,51 @@ def line_rows(xy, ground, box):
     piers = np.arange(PIER_STEP / 2, total, PIER_STEP)
     p = _at(xy, s, piers)
     for (px, py), at in zip(p, piers):
-        if not (x0 <= px < x1 and y0 <= py < y1):
+        if not (x0 <= px < x1 and y0 <= py < y1):     # (the nominal spot owns it: one tile whatever the slide)
             continue
-        i = min(int(np.searchsorted(s, at)), len(xy) - 1)
-        d = xy[i] - xy[max(i - 1, 0)]
-        yaw = math.degrees(math.atan2(d[1], d[0])) % 360.0
-        rows.append([G_PIER, round(float(px), 2), round(float(py), 2), round(float(np.interp(at, ss, gs)), 2),
+        got = _pier(xy, s, total, float(at), clear)
+        if got is None:
+            continue
+        g, c, yaw = got
+        rows.append([g, round(float(c[0]), 2), round(float(c[1]), 2), round(float(np.interp(at, ss, gs)), 2),
                      round(yaw, 1), 1.0, PIER_H, 0.0])
     return rows
 
 
 def rows(frame, md, box, elev):
     """Forest rows of the monorail viaducts round road tile box (its own points), [] outside Japan."""
-    lines = _lines(frame, md, box)
+    if md is None:
+        return []
+    x0, y0, x1, y1 = (float(v) for v in box)
+    if not _in_japan(frame, (x0 + x1) / 2, (y0 + y1) / 2):
+        return []
+    layers = _cells_layers(frame, md, box)
+    lines = _layer_lines(frame, layers, set())
     if not lines:
         return []
     import busstationmesh
+    clear = clear_of(_road_segments(frame, layers, set()))
 
     def ground(xy):
         return busstationmesh.ground(frame, elev, xy)
     out = []
     for _fid, xy in lines:
-        out += line_rows(xy, ground, box)
+        out += line_rows(xy, ground, box, clear)
     return out
+
+
+def tile_lines(frame, road_layers, x0, y0, size=256.0):
+    """The monorail lines (k, 2) relative to (x0, y0) of the road layers round a building tile, [] outside Japan."""
+    if not _in_japan(frame, x0 + size / 2, y0 + size / 2):
+        return []
+    return [xy - [x0, y0] for _fid, xy in _layer_lines(frame, road_layers, set())]
+
+
+def station(at, area):
+    """(min_height, attrs) of a footprint (attrs at, area m2) a line runs through ROAD_THROUGH_M: lifted over the street
+    with the beam through it; None for a large or tall one (a station building the line ends in)."""
+    h = at.get("height")
+    h = float(h) if h is not None and np.isfinite(h) else None
+    if area > STATION_MAX_M2 or (h is not None and h > STATION_MAX_H):
+        return None
+    return STATION_FLOOR_M, dict(at, height=max(h or 0.0, STATION_TOP_M), roof_height=None, roof_shape="flat")

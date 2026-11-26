@@ -11,6 +11,8 @@ Metres, Z up, ground origin.
   9.4 m like the stock boom, so the rows' heights scale it by 1.
 - bne_jp_monorail_beam: a straddle monorail's track beam, BEAM_LEN m along +X, its underside at the origin.
 - bne_jp_monorail_pier: a concrete column with a cap, PIER_H m to the beam's underside.
+- bne_jp_monorail_pier_a3 / a6 / a9: an offset pier beside the street (japan/monorail.py: where the beam is over a
+  carriageway): the column at the origin, its cross arm along +X out to the beam's axis 3 / 6 / 9 m away.
 """
 import json
 import math
@@ -42,6 +44,7 @@ HEAD_HALF_YZ = (0.17, 0.22)
 BEAM_LEN = 10.0                 # one beam piece (the rows put one every BEAM_LEN m along the line)
 BEAM_HALF = (0.425, 0.80)       # half width, half height (a straddle beam ~0.85 x 1.6 m)
 PIER_H = 9.5                    # ground to the beam's underside
+PIER_ARMS = (3, 6, 9)           # the offset piers' arms (m, column to beam: monorail.PIER_ARMS)
 
 
 def ring(r, z, segs, cx=0.0, cy=0.0):
@@ -122,8 +125,21 @@ def pier_collision():
     return m
 
 
+def arm_pier(arm):
+    def build(detail):
+        m = Mesh(12)
+        segs = 16 if detail == 0 else 10 if detail == 1 else 6
+        column(m, CONCRETE, 0.0, PIER_H - 1.1, 0.75, 0.7, segs)
+        m.box(CONCRETE, (arm / 2.0, 0.0, PIER_H - 0.55), (arm / 2.0 + 0.9, 0.8, 0.55))     # the cross arm under the beam
+        if detail < 2:                                                                    # (its haunch over the column)
+            m.box(CONCRETE, (0.0, 0.0, PIER_H - 1.5), (0.8, 0.75, 0.4))
+        return m
+    return build
+
+
 MODELS = {"bne_jp_signal": (signal, signal_collision), "bne_jp_monorail_beam": (beam, beam_collision),
           "bne_jp_monorail_pier": (pier, pier_collision)}
+MODELS.update({"bne_jp_monorail_pier_a%d" % a: (arm_pier(float(a)), pier_collision) for a in PIER_ARMS})
 
 
 def materials(out):

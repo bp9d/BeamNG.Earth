@@ -3654,6 +3654,19 @@ class RoadLines(list):
 
 
 
+def _with_monorail(lines, frame, road_layers, x0, y0):
+    """lines (road_lines) with .monorail: Japan's monorail lines round the tile (japan/monorail.py: a station they run
+    through is lifted over the street), with the japan/ provider; lines as they are otherwise."""
+    try:
+        import japanmods
+        jm = japanmods.monorail()
+        if jm is not None:
+            lines.monorail = jm.tile_lines(frame, road_layers, x0, y0)
+    except Exception as ex:
+        logging.getLogger("earthd.buildings").warning("monorail lines: %s: %s", type(ex).__name__, ex)
+    return lines
+
+
 def road_lines(frame, road_layers, x0, y0, margin=50.0, size=256.0, classes=THROUGH_CLASSES, skip_sub=()):
     """Polylines (k, 2) relative to (x0, y0) of the public roads on the ground near the tile (for road_through), a
     RoadLines (their drawn half-widths in .half). classes: the road classes taken; skip_sub: the OSM subclasses left
@@ -5339,6 +5352,14 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
             for ring in kept:           # (a long one on varied ground: its pieces, each on its own ground)
                 at, mh = at0, mh0
                 rings.append(ring)
+                mono_ = getattr(roads_xy, "monorail", None)
+                if mh <= 0.5 and mono_ and road_through(ring, mono_) >= ROAD_THROUGH_M:
+                    # (a station a monorail runs through, over the street: japan/monorail.py, with the japan/ provider)
+                    import japanmods
+                    jm_ = japanmods.monorail()
+                    st_ = jm_.station(at, _area2(ring) / 2) if jm_ is not None else None
+                    if st_ is not None:
+                        mh, at = st_
                 if mh <= 0.5 and roads_xy and (road_through(ring, roads_xy) >= through_m or road_across(ring, roads_xy)):
                     mh = OVER_ROAD_CLEAR_M
                     h = at.get("height")
@@ -6531,7 +6552,8 @@ def road_tile_items(
         years=years,
         colours=colours,
         west_town=district_town(frame, tx, ty, md),
-        roads_xy=road_lines(frame, [c.layers.get("roads") for c in cds], x0, y0),
+        roads_xy=_with_monorail(road_lines(frame, [c.layers.get("roads") for c in cds], x0, y0), frame,
+                                [c.layers.get("roads") for c in cds], x0, y0),
         passage_xy=road_lines(frame, [c.layers.get("roads") for c in cds], x0, y0,
                               classes=ROAD_PASSAGE_CLASSES, skip_sub=ROAD_PASSAGE_SKIP),
         rails_xy=rail_lines(frame, [c.layers.get("roads") for c in cds], x0, y0),

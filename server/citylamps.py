@@ -14,7 +14,7 @@ G_STEEL, G_CONCRETE = "eu_lamp_steel", "eu_lamp_concrete"
 # Japan's road lighting post (道路照明, ベンド型: the pole bends over the road, a flat LED luminaire; japan/build_jp_lamps.py),
 # where the japan/ provider is present (poleprofiles.lamp_country_selector: "JP" inside gsidem.in_japan)
 G_JP = "jp_lamp_bend"
-JP_VERSION = "jp-props-v2"                   # (mapdata.versions()' "jplamps" while the japan/ provider is present: the
+JP_VERSION = "jp-props-v3"                   # (mapdata.versions()' "jplamps" while the japan/ provider is present: the
                                              # posts, the signals (poleprofiles.japan_signals), the monorails)
 GROUPS = (G_STEEL, G_CONCRETE)               # (Europe's: group_for's choice by country)
 ALL_GROUPS = GROUPS + (G_JP,)               # (every local post: their lenses, heights, colliders)
