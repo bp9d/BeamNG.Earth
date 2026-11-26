@@ -11,7 +11,12 @@ import hashlib
 
 VERSION = "city-lamps-v1"                    # (in the poles profile token: tiles made without them are made again)
 G_STEEL, G_CONCRETE = "eu_lamp_steel", "eu_lamp_concrete"
-GROUPS = (G_STEEL, G_CONCRETE)
+# Japan's road lighting post (道路照明, ベンド型: the pole bends over the road, a flat LED luminaire; japan/build_jp_lamps.py),
+# where the japan/ provider is present (poleprofiles.lamp_country_selector: "JP" inside gsidem.in_japan)
+G_JP = "jp_lamp_bend"
+JP_VERSION = "jp-lamps-v1"                   # (mapdata.versions()' "jplamps" while the japan/ provider is present)
+GROUPS = (G_STEEL, G_CONCRETE)               # (Europe's: group_for's choice by country)
+ALL_GROUPS = GROUPS + (G_JP,)               # (every local post: their lenses, heights, colliders)
 HEIGHT = 9.0                                # the catalog height (trees.lua): a row's height over it is its scale
 HEAD = (2.10, 0.0, 8.77)                    # the luminaire's underside (tools/build_city_lamps.py LENS_AT)
 # the share of concrete posts by country (the rest steel): Germany lights with steel, the post-Soviet and Visegrad
@@ -24,6 +29,8 @@ COLLISION_BOXES = {
                        (-0.14, -0.14, 7.9, 2.65, 0.14, 8.95))),
     G_CONCRETE: (HEIGHT, ((-0.17, -0.12, -0.2, 0.17, 0.12, 7.9),
                           (-0.17, -0.12, 7.9, 2.65, 0.14, 8.95))),
+    G_JP: (HEIGHT, ((-0.12, -0.12, -0.2, 0.12, 0.12, 7.6),
+                    (-0.12, -0.12, 7.6, 2.46, 0.17, 8.95))),
 }
 
 
@@ -34,6 +41,8 @@ def _h01(*vals):
 
 def group_for(country, x, y):
     """The lamp group of a lamp post at (x, y) metres of the tile's frame in `country`."""
+    if country == "JP":
+        return G_JP
     share = CONCRETE_SHARE.get(country, DEFAULT_SHARE)
     return G_CONCRETE if _h01("lamp", country, round(x, 1), round(y, 1)) < share else G_STEEL
 

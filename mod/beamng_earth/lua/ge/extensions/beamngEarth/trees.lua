@@ -254,6 +254,8 @@ M.CATALOG = {
   -- the local lamp posts of Europe and its neighbours (server citylamps.py; tools/build_city_lamps.py)
   eu_lamp_steel = { { '/levels/beamng_earth/art/shapes/beamngEarth/city_lamps/bne_lamp_eu_steel', 9.0 } },
   eu_lamp_concrete = { { '/levels/beamng_earth/art/shapes/beamngEarth/city_lamps/bne_lamp_eu_concrete', 9.0 } },
+  -- Japan's road lighting post (server citylamps.G_JP; japan/build_jp_lamps.py: ベンド型, a flat LED luminaire)
+  jp_lamp_bend = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_lamps/bne_lamp_jp_bend', 9.0 } },
   pole = { { '/levels/automation_test_track/art/shapes/objects/s_powerpole_3wire', 9.2 } },
   -- optional French demo (server poleprofiles.py): original mesh, three LODs, one lean collision hull
   pole_concrete_recessed = { { '/levels/beamng_earth/art/shapes/beamngEarth/regional_poles/bne_pole_concrete_recessed', 8.5 } },
@@ -572,6 +574,7 @@ local MATERIALS = {
   '/levels/beamng_earth/art/shapes/beamngEarth/europe_infrastructure',
   '/levels/beamng_earth/art/shapes/beamngEarth/regional_poles',
   '/levels/beamng_earth/art/shapes/beamngEarth/city_lamps',
+  '/levels/beamng_earth/art/shapes/beamngEarth/jp_lamps',     -- Japan's road lighting post
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_furniture',
   '/levels/beamng_earth/art/shapes/beamngEarth/regional_signs',
   ECA .. 'trees/trees_oak', ECA .. 'trees/trees_beech', ECA .. 'trees/trees_aspen', ECA .. 'trees/trees_douglasfir',

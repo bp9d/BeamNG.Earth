@@ -150,9 +150,13 @@ def kit_enabled(profile):
 
 def lamp_country_selector(profile, frame):
     """x, y, z -> the ISO country code where the country's own street lamp posts stand (the "poles" and "europe" modes:
-    Europe and its neighbours), else None (the stock post): citylamps.localize's gate."""
+    Europe and its neighbours), else None (the stock post): citylamps.localize's gate. Japan, with the japan/ provider
+    present ("JP" where gsidem.in_japan), in every mode: its own posts are no setting's (japan/build_jp_lamps.py)."""
+    jp = _japan_at(frame)
     if not (isinstance(profile, (tuple, list)) and len(profile) == 3 and profile[1] in ("poles", "europe")):
-        return lambda x, y, z: None
+        if jp is None:
+            return lambda x, y, z: None
+        return lambda x, y, z: "JP" if jp(x, y, z) else None
     selector(profile, frame)
     import countrybounds
     index = countrybounds.bundled()
@@ -160,7 +164,22 @@ def lamp_country_selector(profile, frame):
     def at(x, y, z):
         lat, lon, _ = frame.enu_to_geodetic(x, y, z)
         country = index.at(float(lat), float(lon))
-        return country if country in EUROPE_COUNTRIES else None
+        if country in EUROPE_COUNTRIES:
+            return country
+        return "JP" if jp is not None and jp(x, y, z) else None
+    return at
+
+
+def _japan_at(frame):
+    """x, y, z -> inside Japan (the japan/ provider's gsidem.in_japan), or None without the provider."""
+    import japanmods
+    g = japanmods.gsidem()
+    if g is None or frame is None:
+        return None
+
+    def at(x, y, z):
+        lat, lon, _ = frame.enu_to_geodetic(x, y, z)
+        return bool(g.in_japan(float(lat), float(lon)))
     return at
 
 

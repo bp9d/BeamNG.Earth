@@ -63,6 +63,7 @@ import dnp
 
 import geodesy
 import gradesep
+import japanmods
 import mapcells
 import mapgeom
 import maprasters
@@ -649,6 +650,9 @@ class MapData:
             v["street_edges"] = europewalks.VERSION
         if levelways.ON:
             v["levelways"] = levelways.VERSION
+        if japanmods.gsidem() is not None:      # (Japan's own lamp posts, citylamps.G_JP: keyed only with the provider)
+            import citylamps
+            v["jplamps"] = citylamps.JP_VERSION
         return v
 
     def warm_manifests(self):

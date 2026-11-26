@@ -19,6 +19,7 @@
 | 立体交差ソルバ | `crossings.region()` = `gsidem.in_japan`。`grading` の入口は `_xs_any()` / `_cw_any()`、橋・線ごとに `_xsolve_here()` / `_cw_z_here()` が位置で判定。日本以外（BBox 内の韓国・ロシア含む）は上流と同じ |
 | 日本の範囲 | `japan/gsi_coverage.npz`（GSI `dem_png` z8 の有効画素、約 2 km 膨張。`japan/build_coverage.py` で再生成） |
 | PLATEAU 建物 | `mapdata._decoded_layer` でマージ。`versions()["plateau"]` は `japan/` があるときだけ。データは `BNE_PLATEAU_DATA` で別フォルダも可 |
+| 日本の街灯（2026-11-27、ブランチ `japan/lamps`、`japan/gsi-dem` の上） | 標準素材に日本風の信号機・街灯は無い（信号機は米国型とイタリア型の縦型だけ）。街灯は `japan/build_jp_lamps.py` で道路照明のベンド型（テーパーの鋼管が道路側へ一続きに曲がり、平たい LED 灯具）を作る（`mod/.../beamngEarth/jp_lamps/bne_lamp_jp_bend.dae`、3 段の LOD 332 / 188 / 104 三角形、高さ 9.0 m、灯具の下面は欧州の街灯と同じ `citylamps.HEAD` (2.10, 0, 8.77) なので夜のレンズ行はそのまま）。`citylamps.G_JP` = `jp_lamp_bend`（`GROUPS` は欧州の 2 種のまま、レンズ・高さ・当たり判定は `ALL_GROUPS`）。`poleprofiles.lamp_country_selector` が `gsidem.in_japan` の所で設定（poles / europe / オフ）に関係なく "JP" を返す。`versions()["jplamps"]`（プロバイダがあるとき）。信号機は未着手（点灯の切り替え `navgraph.lua` と連動するので大きい） |
 | 未移植 | 旧ブランチの `grading.Plan.tunnel`（トンネルの計画が上の道路を引っ張る問題）。上流のトンネルネットワーク化・`open_tunnel`・`_over_tunnels` で解消している可能性が高いので、岡垣・福岡で再現確認してから判断する |
 
 ---
