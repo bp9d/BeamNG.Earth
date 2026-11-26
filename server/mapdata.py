@@ -660,6 +660,9 @@ class MapData:
         jt = japanmods.plateau_tran()
         if jt is not None:                      # (PLATEAU's road areas: the lane counts they gave)
             v["plateau_tran"] = [jt.VERSION_KEY, jt.VERSION]
+        jr = japanmods.jproads()
+        if jr is not None:                      # (Japan's one-way pieces' widths: jproads.py)
+            v["jproads"] = jr.VERSION
         return v
 
     def warm_manifests(self):

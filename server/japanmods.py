@@ -34,6 +34,12 @@ def gsidem():
     return mod if mod is not None and getattr(mod, "ON", False) else None
 
 
+def jproads():
+    """jproads (Japan's one-way carriageways' widths: road_specs' way out), or None without the folder or with gsidem
+    off."""
+    return _load("jproads") if gsidem() is not None else None
+
+
 def plateau_tran():
     """plateau_tran (lane counts from PLATEAU's road areas), or None when absent or without converted data."""
     mod = _load("plateau_tran")

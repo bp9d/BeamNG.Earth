@@ -1,0 +1,127 @@
+"""Japan's one-way carriageways kept at their lanes' width where upstream paired them with their own continuation
+(the user, 2026-11-27 at Kokura: "道幅が狭いところ").
+
+roads.road_specs (earthfast's pairing of nameless one-way pieces, specs.rs) caps two nameless one-way roads of a dual
+class that run "side by side" so that they do not overlap. Its side-by-side test measures each sample's distance to the
+other polyline, ends included: a 10 m piece carrying the same carriageway on past a junction (OSM splits a way at every
+crossing) lies 0-10 m from the other's end, "5 m apart" on average, and the three-lane carriageway it continues was
+capped to 4.7 m, its markings two lanes in a road one lane wide (Kokura, Heiwadori's northbound way by the monorail).
+
+    fix(feats, specs) -> specs with such a capped piece back at its own width
+
+Inside Japan (gsidem.in_japan at the cell's middle) only, on road_specs' way out (the remembered specs are upstream's).
+A piece is re-measured where its width is under MIN_LANE_W a lane (lanes known) and it is nameless, one-way, of a
+dual class: a partner counts only where a sample's nearest point on it lies inside it (not at its ends), parallel
+within DUAL_ANGLE_DEG, DUAL_GAP_M apart, over DUAL_SHARE of the shorter one. Its width is the class's carriageway for
+its lanes again (roads.carriageway), capped (roads.dual_cap) against such true partners only.
+"""
+import math
+
+import numpy as np
+
+VERSION = 1                     # (mapdata.versions()' "jproads")
+MIN_LANE_W = 2.6                # m a lane under which a capped piece is re-measured
+STEP_M = 4.0
+END_T = 0.02                    # a nearest point within this share of a segment's ends of the partner's ends: an end
+
+
+def _in_japan(feats):
+    import japanmods
+    g = japanmods.gsidem()
+    if g is None or not len(feats.lonlat):
+        return False
+    lon, lat = (float(v) for v in np.mean(feats.lonlat, axis=0))
+    return bool(g.in_japan(lat, lon))
+
+
+def _xy(feats, i, lat0, lon0):
+    ll = np.asarray(feats.parts(i)[0][0], np.float64)
+    kx = 111320.0 * math.cos(math.radians(lat0))
+    return np.stack([(ll[:, 0] - lon0) * kx, (ll[:, 1] - lat0) * 110540.0], 1)
+
+
+def _samples(xy):
+    seg = np.hypot(*np.diff(xy, axis=0).T)
+    s = np.concatenate(([0.0], np.cumsum(seg)))
+    if s[-1] < 1.0:
+        return None, None
+    t = np.linspace(0.0, s[-1], max(2, int(s[-1] / STEP_M) + 1))
+    p = np.stack([np.interp(t, s, xy[:, 0]), np.interp(t, s, xy[:, 1])], 1)
+    k = np.clip(np.searchsorted(s, t, side="right") - 1, 0, len(seg) - 1)
+    d = np.diff(xy, axis=0)[k]
+    n = np.hypot(*d.T)
+    return p, d / np.where(n > 0, n, 1.0)[:, None]
+
+
+def beside(a, b, gap=(4.0, 45.0), share=0.6, cos_par=math.cos(math.radians(25.0))):
+    """The median centre gap (m) of polylines a, b (k, 2) m where they run side by side (each sample of the shorter one
+    nearest to the inside of the other, parallel, gap apart, over share of it); None where they do not."""
+    la, lb = (float(np.hypot(*np.diff(x, axis=0).T).sum()) for x in (a, b))
+    p_line, q_line = (a, b) if la <= lb else (b, a)
+    p, tp = _samples(p_line)
+    if p is None or len(q_line) < 2:
+        return None
+    qa, qb = q_line[:-1], q_line[1:]
+    d = qb - qa
+    L = np.einsum("ij,ij->i", d, d)
+    ok = []
+    for pt, tv in zip(p, tp):
+        t = np.einsum("ij,ij->i", pt - qa, d) / np.where(L > 0, L, 1.0)
+        tc = np.clip(t, 0.0, 1.0)
+        dist = np.hypot(*(pt - (qa + tc[:, None] * d)).T)
+        j = int(np.argmin(dist))
+        at_end = (j == 0 and t[j] < END_T) or (j == len(d) - 1 and t[j] > 1.0 - END_T)
+        if at_end or not (gap[0] <= dist[j] <= gap[1]):
+            continue
+        u = d[j] / max(math.sqrt(L[j]), 1e-9)
+        if abs(float(u @ tv)) >= cos_par:
+            ok.append(float(dist[j]))
+    return float(np.median(ok)) if ok and len(ok) >= share * len(p) else None
+
+
+def fix(feats, specs):
+    """specs with Japan's wrongly capped one-way pieces at their own width (a new list where one changed)."""
+    import roads as roadsmod
+    if feats is None or not len(specs) or not _in_japan(feats):
+        return specs
+    name = feats.attrs.get("name")
+    cand = []
+    for i, sp in enumerate(specs):
+        if sp is None or not sp.oneway or sp.link or sp.cls not in roadsmod.DUAL_CLASSES or sp.cls == "motorway":
+            continue
+        if name is not None and str(name[i]):
+            continue
+        cand.append(i)
+    narrow = [i for i in cand if specs[i].lanes and float(specs[i].width) < MIN_LANE_W * float(specs[i].lanes)]
+    if not narrow:
+        return specs
+    lon0, lat0 = (float(v) for v in np.mean(feats.lonlat, axis=0))
+    xy = {}
+
+    def line(i):
+        if i not in xy:
+            xy[i] = _xy(feats, i, lat0, lon0)
+        return xy[i]
+    out = None
+    for i in narrow:
+        a = line(i)
+        lo, hi = a.min(0) - 50.0, a.max(0) + 50.0
+        sp = specs[i]
+        w = roadsmod.carriageway(sp.cls, sp.kind, sp.urban, None, True, sp.lanes, sp.link)
+        if not np.isfinite(w):
+            continue
+        for j in cand:
+            if j == i or specs[j].cls != specs[i].cls:
+                continue
+            b = line(j)
+            if (b.max(0) < lo).any() or (b.min(0) > hi).any():
+                continue
+            gap = beside(a, b, roadsmod.DUAL_GAP_M, roadsmod.DUAL_SHARE,
+                         math.cos(math.radians(roadsmod.DUAL_ANGLE_DEG)))
+            if gap is not None and (w + float(specs[j].width)) / 2.0 + roadsmod.DUAL_MIN_MEDIAN_M > gap:
+                w = min(w, roadsmod.dual_cap(gap, w, sp.lanes, specs[j].lanes))     # (a true other carriageway)
+        if w > sp.width + 0.05:
+            if out is None:
+                out = list(specs)
+            out[i] = sp._replace(width=float(w))
+    return specs if out is None else out

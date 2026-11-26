@@ -2231,7 +2231,31 @@ def _road_specs_kept(feats, urban_fn=None, widths=None, left_hand=False):
             got = memo.setdefault(k, got)
             if towns is not None and len(towns) == len(feats):
                 memo.setdefault(tk, towns)
-    return _passage_widths(feats, list(got))
+    return _jp_widths(feats, k, got, _passage_widths(feats, list(got)))
+
+
+def _jp_widths(feats, k, got, specs):
+    """specs with Japan's one-way pieces upstream capped against their own continuation back at their width
+    (japan/jproads.py, with the japan/ provider), worked out once per remembered specs list (got)."""
+    import japanmods
+    jr = japanmods.jproads()
+    if jr is None:
+        return specs
+    memo = feats.__dict__.setdefault("_jp_widths", {})
+    fix = memo.get(k)
+    if fix is None or fix[0] is not got:
+        try:
+            fixed = jr.fix(feats, list(got))
+        except Exception as ex:
+            log.warning("jproads: %s: %s", type(ex).__name__, ex)
+            fixed = got
+        fix = (got, {i: sp.width for i, sp in enumerate(fixed) if sp is not None and got[i] is not None
+                     and sp.width != got[i].width})
+        memo[k] = fix
+    for i, w in fix[1].items():
+        if specs[i] is not None and specs[i].width < w:
+            specs[i] = specs[i]._replace(width=w)
+    return specs
 
 
 def _passage_widths(feats, specs):
