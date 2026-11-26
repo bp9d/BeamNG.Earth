@@ -70,12 +70,14 @@ PROVENANCE = {
 TINT_ON = os.environ.get("BNE_JP_GRASSTINT", "1") != "0"
 TINT_MIX = 0.9              # share of the way the photo's chroma goes to the (scaled) reference's, at full grass
 TINT_CHROMA = 2.1           # the reference's chroma (distance from grey) times this: tone-mapped Sentinel-2 is dull
-TINT_LUM = 0.85             # the photo's brightness times this at full grass (its own detail stays)
+TINT_LUM = 0.75             # the photo's brightness times this at full grass (its own detail stays)
+TINT_WARM = 8.0             # Cb (YCbCr) taken off at full grass: toward yellow-green (Sentinel-2's green with the chroma
+                            # scaled read as mint on sunlit slopes; the user, 2026-11-27)
 TINT_FLATTEN = 0.35         # share of the photo's brightness detail (above the reference's scale) taken out at full
                             # grass: a mown pasture is an even carpet, the dry-season photo's tufts and tracks are not
 TINT_BLUR_PX = 1.0          # the reference's blur (its own texels)
 FOREST_KEY = 1              # bump when the forest kinds' use changes: the trees of the cells with forest data are rebuilt
-TINT_KEY = 3                # bump when the formula changes: far textures and block photos made with it are rebuilt
+TINT_KEY = 4                # bump when the formula changes: far textures and block photos made with it are rebuilt
 
 
 def tint_active():
@@ -309,6 +311,7 @@ def tint(rgb, ref, weight):
     rc = np.asarray(rim.resize((w, h), Image.BILINEAR).convert("YCbCr"), np.float32)
     target = 128.0 + TINT_CHROMA * (rc[..., 1:] - 128.0)
     ycc[..., 1:] += (weight * TINT_MIX)[..., None] * (target - ycc[..., 1:])
+    ycc[..., 1] -= weight * TINT_WARM
     if TINT_FLATTEN > 0.0:              # (toward the photo's own brightness blurred at the reference's scale)
         y = Image.fromarray(np.clip(ycc[..., 0], 0, 255).astype(np.uint8), "L")
         r = max(1.0, w / max(1, ref.shape[1]))
