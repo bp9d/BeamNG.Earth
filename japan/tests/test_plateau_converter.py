@@ -123,6 +123,52 @@ class RoofTest(unittest.TestCase):
         self.assertEqual(p["roof_shape"], "gabled")
 
 
+# a stepped building: a 6 m podium over the east half, a 20 m tower over the west, on walls from 0.5 m
+STEPS = [[(0, 0, 20.5), (5, 0, 20.5), (5, 6, 20.5), (0, 6, 20.5), (0, 0, 20.5)],
+         [(5, 0, 6.5), (10, 0, 6.5), (10, 6, 6.5), (5, 6, 6.5), (5, 0, 6.5)]]
+WALL_LOW = [[(0, 0, 0.5), (10, 0, 0.5), (10, 0, 6.5), (0, 0, 6.5), (0, 0, 0.5)]]
+
+
+@unittest.skipIf(conv.np is None, "numpy missing")
+class PartsTest(unittest.TestCase):
+    def _props(self, roofs, walls=WALL_LOW):
+        return conv.convert_zip(_zip(_gml(roofs, walls)))[0]["properties"]
+
+    def test_stepped_building_as_its_roof_faces(self):
+        parts = self._props(STEPS)["parts"]
+        self.assertEqual(sorted(p["h"] for p in parts), [6.0, 20.0])         # (over the walls' lowest point)
+        tower = next(p for p in parts if p["h"] == 20.0)
+        self.assertEqual(len(tower["c"]), 5)
+        self.assertEqual(tower["c"][0], tower["c"][-1])
+        self.assertAlmostEqual(tower["c"][0][0], LON, places=6)               # ([lon, lat])
+        self.assertAlmostEqual(tower["c"][0][1], LAT, places=6)
+
+    def test_one_level_or_pitched_no_parts(self):
+        self.assertNotIn("parts", self._props(FLAT, WALL))
+        self.assertNotIn("parts", self._props(GABLE, WALL))
+        low = [[(e, n, z - 13.0) if z > 10 else (e, n, z) for e, n, z in r] for r in STEPS]   # (7.5 / 6.5: 1 m apart)
+        self.assertNotIn("parts", self._props(low))
+
+    def test_no_walls_no_parts(self):
+        self.assertNotIn("parts", self._props(STEPS, ()))
+
+    def test_layer_makes_the_parts(self):
+        gj = {"features": [{"type": "Feature", "properties": dict(self._props(STEPS), facade_color="#445566"),
+                            "geometry": {"type": "Polygon", "coordinates": [[[LON, LAT], [LON + 1e-4, LAT],
+                                                                             [LON + 1e-4, LAT + 1e-4], [LON, LAT]]]}}]}
+        b = plateau_layer._features_from_geojson(gj, "buildings")
+        p = plateau_layer._parts_from_geojson(gj, "building_parts")
+        self.assertEqual(len(p), 2)
+        self.assertEqual({str(v) for v in p.attrs["building_id"]}, {str(b.ids[0])})   # (the building's own id)
+        self.assertTrue(str(b.ids[0]).startswith(plateau_layer._ID_PREFIX))
+        self.assertEqual(sorted(float(v) for v in p.attrs["height"]), [6.0, 20.0])
+        self.assertEqual({str(v) for v in p.attrs["roof_shape"]}, {"flat"})
+        self.assertEqual({str(v) for v in p.attrs["facade_color"]}, {"#445566"})
+        self.assertTrue(np.isnan(p.attrs["min_height"]).all())
+        self.assertEqual(list(p.ids), sorted(p.ids))
+        self.assertIsNone(plateau_layer._parts_from_geojson({"features": gj["features"][:0]}, "building_parts"))
+
+
 @unittest.skipIf(conv.Image is None or conv.lod2_classify is None, "Pillow / numpy missing")
 class ColourTest(unittest.TestCase):
     def test_roof_and_wall_colours_from_their_own_uv(self):

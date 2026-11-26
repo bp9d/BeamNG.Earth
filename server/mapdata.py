@@ -1274,6 +1274,10 @@ class MapData:
                         f = pl.load_and_merge_plateau_buildings(key, f, frame)
                         if f.__dict__.get("_plateau"):
                             prov = pl.PROVENANCE
+                if layer == "building_parts":
+                    pl = japanmods.plateau_layer()
+                    if pl is not None and hasattr(pl, "merge_plateau_parts"):   # (PLATEAU's stepped buildings)
+                        f = pl.merge_plateau_parts(key, f, frame)
                 if layer == "roads":
                     f.__dict__["_bnge_gradesep"] = gradesep.hook(self, key)
                     f.__dict__["_bnge_neighbours"] = gradesep.neighbours_hook(self, key)

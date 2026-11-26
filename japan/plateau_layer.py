@@ -11,12 +11,18 @@ counting), but Overture buildings PLATEAU does not cover are KEPT: PLATEAU's Fuk
 whole cell left those areas bare (the user, 2026-11-10: "博多駅の駅舎の場所です。ビルもなにもありません").
 
     f = load_and_merge_plateau_buildings(key, existing_feats, frame)
+    p = merge_plateau_parts(key, existing_parts, frame)
+
+The stepped buildings' parts (plateau_converter's "parts": their roof faces, each from the ground to its own level) go
+into the cell's building_parts layer (merge_plateau_parts), their building_id the building's id here. PLATEAU's ids
+always carry _ID_PREFIX, so a part names its building whether or not the cell kept Overture buildings.
 
 key: a mapcells.CellKey; existing_feats: the Overture buildings Features (or None); frame: the
 cell's geodesy.EnuFrame. Returns existing_feats unchanged outside Japan / where no PLATEAU file
 exists, else a new localized Features of PLATEAU's footprints plus the Overture ones they do not
 cover.
 """
+import functools
 import gzip
 import json
 import logging
@@ -78,6 +84,65 @@ def has_data(key):
     return os.path.exists(_path(key))
 
 
+@functools.lru_cache(maxsize=8)
+def _read(path, mtime):
+    with gzip.open(path, "rt", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _geojson(path):
+    """The cell file's GeoJSON (read once for both layers: the buildings and their parts)."""
+    return _read(path, os.path.getmtime(path))
+
+
+def _parts_from_geojson(geojson, layer):
+    """mapgeom.Features of the stepped buildings' parts (building_parts columns), ids sorted; None without any."""
+    rows = []
+    for f in geojson.get("features", ()):
+        p = f.get("properties", {})
+        for k, part in enumerate(p.get("parts") or ()):
+            ring = part.get("c")
+            if not ring or len(ring) < 4 or part.get("h") is None:
+                continue
+            rows.append(("%s%s#p%02d" % (_ID_PREFIX, p.get("id", ""), k), p, ring, float(part["h"])))
+    if not rows:
+        return None
+    rows.sort(key=lambda r: r[0])
+    out = mapgeom.build(layer, np.array([r[0] for r in rows]),
+                        [(mapgeom.POLYGON, [[np.asarray(r[2], np.float64)]]) for r in rows])
+    n = len(rows)
+    text = {"building_id": [_ID_PREFIX + str(r[1].get("id") or "") for r in rows],
+            "src_dataset": ["PLATEAU"] * n, "src_record": [str(r[1].get("id") or "") for r in rows],
+            "roof_shape": ["flat"] * n, "facade_color": [str(r[1].get("facade_color") or "") for r in rows],
+            "roof_color": [str(r[1].get("roof_color") or "") for r in rows], "facade_material": [""] * n,
+            "roof_material": [""] * n, "roof_orientation": [""] * n}
+    for k, v in text.items():
+        out.attrs[k] = mapgeom.text_column(v)
+    out.attrs["height"] = np.array([r[3] for r in rows], np.float32)
+    for k in ("min_height", "num_floors", "min_floor", "roof_height", "roof_direction"):
+        out.attrs[k] = np.full(n, np.nan, np.float32)
+    return out
+
+
+def merge_plateau_parts(key, existing_parts, frame):
+    """The cell's building parts with its PLATEAU stepped buildings' (existing_parts: Overture's, or None); unchanged
+    where the cell has no PLATEAU file or none of its buildings has parts."""
+    path = _path(key)
+    if not os.path.exists(path):
+        return existing_parts
+    try:
+        parts = _parts_from_geojson(_geojson(path), "building_parts")
+        if parts is None:
+            return existing_parts
+        parts = parts.localize(frame)
+        if existing_parts is not None and len(existing_parts):
+            parts = mapgeom.concat(existing_parts, parts)
+        return parts
+    except Exception as e:
+        log.warning("plateau_layer: parts %s: %s: %s", key, type(e).__name__, e)
+        return existing_parts
+
+
 def _features_from_geojson(geojson, layer):
     """mapgeom.Features of a PLATEAU GeoJSON (Polygon / MultiPolygon footprints), ids sorted."""
     feats = [f for f in geojson.get("features", ()) if f.get("geometry")]
@@ -97,7 +162,7 @@ def _features_from_geojson(geojson, layer):
         props.append(f.get("properties", {}))
     if not ids:
         return None
-    out = mapgeom.build(layer, np.array(ids), geoms)
+    out = mapgeom.build(layer, np.array([_ID_PREFIX + i for i in ids]), geoms)
     n = len(ids)
     out.attrs["subtype"] = mapgeom.text_column(["building"] * n)
     out.attrs["class"] = mapgeom.text_column([str(p.get("class") or "") for p in props])
@@ -176,9 +241,7 @@ def load_and_merge_plateau_buildings(key, existing_feats, frame):
     if not os.path.exists(path):
         return existing_feats
     try:
-        with gzip.open(path, "rt", encoding="utf-8") as fh:
-            geojson = json.load(fh)
-        feats = _features_from_geojson(geojson, "buildings")
+        feats = _features_from_geojson(_geojson(path), "buildings")
         if feats is None or len(feats) == 0:
             return existing_feats
         feats = feats.localize(frame)
@@ -189,7 +252,6 @@ def load_and_merge_plateau_buildings(key, existing_feats, frame):
             covered = _covered(np.stack([o_cx, o_cy], 1), p_boxes)
             kept = _select(existing_feats, ~covered)
             if kept is not None and len(kept):
-                feats.ids = np.array([_ID_PREFIX + str(x) for x in feats.ids])
                 feats = mapgeom.concat(kept, feats)
         feats.__dict__["_plateau"] = True
         if not _logged:

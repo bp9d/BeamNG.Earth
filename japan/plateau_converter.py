@@ -30,6 +30,10 @@ Where a building has LOD2 surfaces (PLATEAU_DATA.md §0.3 A and B):
 - roof_color / facade_color: where the city has textures (Kitakyushu 2020), the mean colour of the texture under its
   roof faces and under its wall faces, shadows and glare left out (the textures are aerial photos with baked shadows:
   PLATEAU Journal j018-3). "#rrggbb", what buildings.parse_color reads.
+- parts: a stepped building (every roof face flat within _FLAT_SPAN_M, its levels _STEP_M or more apart: a tower on a
+  podium, a penthouse; Fukuoka's Hakata has 920 of its 3,361 LOD2 buildings so) as its roof faces, each a part from
+  the ground (its walls' lowest point) to its own level: [{"c": [[lon, lat], ...], "h": m}], what plateau_layer puts
+  in the building_parts layer (PLATEAU_DATA.md §0.3 C: buildings.py draws a building's parts in place of its outline).
 These need numpy (and Pillow for the colours): the server's .venv has both. Without them the footprints are written
 as before.
 """
@@ -70,6 +74,10 @@ try:
 except ImportError:
     Image = ImageDraw = None
 _TEX_FULL_PX = 1 << 24
+_STEP_M = 2.5           # roof levels this far apart make a stepped building (parts) ...
+_FLAT_SPAN_M = 1.0      # ... when every roof face is flat within this (a pitched face: the outline and its roof shape)
+_PARTS_MAX = 60         # more roof faces than this: the outline
+_PART_MIN_H = 0.5       # m: a face lower over the ground than this is no part
 
 _M_LAT = 110540.0       # m per degree of latitude / of longitude at the equator (a building's local plane)
 _M_LON = 111320.0
@@ -172,6 +180,35 @@ def _roof(rings):
     return shape, (round(float(rise), 2) if shape != "flat" and rise > 0 else None)
 
 
+def _parts(building, surf):
+    """[{"c": ring [[lon, lat], ...], "h": height m}] of a stepped building's roof faces, None for any other (see the
+    module's doc: parts). A face with a hole (a courtyard's level inside it) leaves the building to its outline."""
+    roofs, walls = surf["roof"], surf["wall"]
+    if np is None or not 2 <= len(roofs) <= _PARTS_MAX or not walls:
+        return None
+    for surf_el in building.iter(f"{_BLDG}RoofSurface"):
+        if surf_el.find(f".//{_GML}interior") is not None:
+            return None
+    ground = min(p[2] for _, r in walls for p in r)
+    tops = []
+    for _, r in roofs:
+        zs = [p[2] for p in r]
+        if not zs or max(zs) - min(zs) > _FLAT_SPAN_M:
+            return None
+        tops.append(max(zs))
+    if max(tops) - min(tops) < _STEP_M:
+        return None
+    out = []
+    for (_, r), top in zip(roofs, tops):
+        h = top - ground
+        ring = [[round(p[1], 7), round(p[0], 7)] for p in r]
+        if ring and ring[0] != ring[-1]:
+            ring.append(ring[0])
+        if h >= _PART_MIN_H and len(ring) >= 4:
+            out.append({"c": ring, "h": round(h, 2)})
+    return out if len(out) >= 2 else None
+
+
 def _building_feature(building):
     """(a GeoJSON Feature for one bldg:Building, its LOD2 surfaces); (None, None) without a usable footprint."""
     fp = _footprint(building)
@@ -190,6 +227,9 @@ def _building_feature(building):
     props = {"id": gid, "height": height, "num_floors": nf, "roof_shape": roof_shape}
     if roof_height is not None:
         props["roof_height"] = roof_height
+    parts = _parts(building, surf) if surf["roof"] else None
+    if parts:
+        props["parts"] = parts
     return {"type": "Feature", "properties": props, "geometry": {"type": "Polygon", "coordinates": fp}}, surf
 
 
