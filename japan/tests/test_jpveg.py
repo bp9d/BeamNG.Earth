@@ -203,7 +203,15 @@ class TestForest(unittest.TestCase):
         jpveg._mask_of = lambda x, y: (self.mask, None)
         lat, lon = self._lons()
         self.assertEqual(jpveg.forest(lat, lon).sum(), 0)
-        self.assertEqual(jpveg.forest_tag(self.k.x, self.k.y), "")
+        # (a grass-only cell: tagged for its far grass tufts while they are on, not without them)
+        old = jpveg.CLUMPS_ON
+        try:
+            jpveg.CLUMPS_ON = True
+            self.assertTrue(jpveg.forest_tag(self.k.x, self.k.y).startswith("-jpf"))
+            jpveg.CLUMPS_ON = False
+            self.assertEqual(jpveg.forest_tag(self.k.x, self.k.y), "")
+        finally:
+            jpveg.CLUMPS_ON = old
 
     def test_tag_only_for_cells_with_forest(self):
         self.assertTrue(jpveg.forest_tag(self.k.x, self.k.y).startswith("-jpf"))
