@@ -20,7 +20,7 @@ class SignalTest(unittest.TestCase):
 
     def test_in_japan(self):
         got = pp.japan_signals([list(r) for r in self.ROWS], geodesy.EnuFrame(33.88, 130.88, 0.0))
-        self.assertEqual([r[0] for r in got], ["jp_signal", "jp_signal", "stop"])
+        self.assertEqual([r[0] for r in got], ["jp_signal", "jp_signal", "jp_stop"])
         self.assertEqual(got[0][1:], self.ROWS[0][1:])
 
     def test_elsewhere_and_without_a_frame(self):
@@ -38,6 +38,43 @@ class SignalTest(unittest.TestCase):
         self.assertLess(xs[b.GREEN], xs[b.AMBER])                   # green at the kerb's end, red over the road
         self.assertLess(xs[b.AMBER], xs[b.RED])
         self.assertGreater(min(m.p[i][0] for t in m.tri[b.GREEN] for i in t), 1.0)     # out over the road (+X)
+
+
+class StopSignTest(unittest.TestCase):
+    def test_model(self):
+        import build_jp_stop as b
+        text = b.SVG.read_text(encoding="utf-8")
+        im, tri, rim = b.texture(text, 64)
+        self.assertEqual(len(tri), 3)
+        self.assertGreater(rim, 10.0)
+        (W, H), _, _ = b.parse(text)
+        ol = b.outline(tri, rim)
+        m = b.panel(ol, (W, H))
+        face = m.tri[b.FACE]
+        self.assertTrue(face)
+        for t in face:
+            self.assertLess(m.n[t[0]][1], -0.99)                   # (toward the drivers, as the stock sign)
+            for i in t:
+                self.assertTrue(0.0 <= m.uv[i][0] <= 1.0 and 0.0 <= m.uv[i][1] <= 1.0)
+        xs = [m.p[i][0] for t in face for i in t]
+        zs = [m.p[i][2] for t in face for i in t]
+        self.assertAlmostEqual(max(xs) - min(xs), b.PLATE_W, places=3)
+        self.assertAlmostEqual(max(zs), b.TOP, places=3)
+        self.assertLess(max(zs), b.HEIGHT)
+        # the inverted triangle: its point at the bottom, the left of the face on the left seen from -Y (not mirrored)
+        lo = min(range(len(zs)), key=lambda k: zs[k])
+        self.assertAlmostEqual(xs[lo], 0.0, delta=0.05)
+        left = min(range(len(xs)), key=lambda k: xs[k])
+        uv_left = [m.uv[i] for t in face for i in t][left]
+        self.assertLess(uv_left[0], 0.1)
+
+    def test_face_red_with_white_letters(self):
+        import build_jp_stop as b
+        im, _, _ = b.texture(b.SVG.read_text(encoding="utf-8"), 128)
+        a = np.asarray(im).astype(int)
+        self.assertGreater(a[64, 10, 0], 150)                        # (red at the left edge's middle)
+        white = (a[..., 0] > 200) & (a[..., 1] > 200) & (a[..., 2] > 200)
+        self.assertTrue(0.05 < white[30:80, 30:100].mean() < 0.6)   # (the letters)
 
 
 class LitSignalTest(unittest.TestCase):

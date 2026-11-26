@@ -830,6 +830,7 @@ COLLISION_BOXES = {
 }
 COLLISION_BOXES.update(citylamps.COLLISION_BOXES)
 COLLISION_BOXES["jp_signal"] = (9.4, ((-0.14, -0.14, -0.2, 0.14, 0.14, 6.4),))     # (its pole: the arm is overhead)
+COLLISION_BOXES["jp_stop"] = (3.0, ((-0.04, -0.04, -0.035, 0.04, 0.04, 2.9),))      # (its pole: the plate is overhead)
 COLLISION_BOXES.update(poleprofiles.COLLISION_BOXES)     # (the regional poles: every group a pole style names)
 COLLISION_BOXES.update(designsigns.BOXES)
 ROAD_PROP_GAP_M = 0.15

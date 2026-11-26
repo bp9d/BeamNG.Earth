@@ -259,6 +259,8 @@ M.CATALOG = {
   -- Japan's signal (server poleprofiles.japan_signals; japan/build_jp_props.py: the horizontal head on an arm, unlit) and
   -- monorail viaduct (japan/monorail.py: a beam piece every 10 m, a pier every 30 m)
   jp_signal = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_signal', 9.4 } },
+  -- Japan's stop sign (japan/build_jp_stop.py: 330-A, 止まれ / STOP; poleprofiles.japan_signals)
+  jp_stop = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_signs/bne_jp_stop', 3.0 } },
   jp_monorail_beam = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_beam', 1.6 } },
   jp_monorail_pier = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier', 9.5 } },
   -- (the offset piers beside the street, their arm 3 / 6 / 9 m out to the beam)
@@ -541,6 +543,7 @@ M.GROUP_MAX_M.jp_monorail_beam, M.GROUP_MAX_M.jp_monorail_pier = 2500, 1500
 M.GROUP_MAX_M.jp_monorail_pier_a3, M.GROUP_MAX_M.jp_monorail_pier_a6, M.GROUP_MAX_M.jp_monorail_pier_a9 = 1500, 1500, 1500
 M.NO_COLLIDE.jp_monorail_beam = true   -- (9.5 m up)
 M.ONE_SPELLING.jp_signal = true
+M.GROUP_MAX_M.jp_stop, M.ONE_SPELLING.jp_stop = 300, true      -- (as the stock stop sign)
 M.NO_COLLIDE.creosote = true
 M.CATALOG.straw_s, M.CATALOG.silage_s = M.CATALOG.straw_n, M.CATALOG.silage_n
 for _, g in ipairs({ 'straw_n', 'straw_s', 'silage_n', 'silage_s' }) do M.GROUP_MAX_M[g] = 400; M.ONE_SPELLING[g] = true end
@@ -590,6 +593,7 @@ local MATERIALS = {
   '/levels/beamng_earth/art/shapes/beamngEarth/city_lamps',
   '/levels/beamng_earth/art/shapes/beamngEarth/jp_lamps',     -- Japan's road lighting post
   '/levels/beamng_earth/art/shapes/beamngEarth/jp_props',     -- Japan's signal, the monorail viaduct
+  '/levels/beamng_earth/art/shapes/beamngEarth/jp_signs',     -- Japan's stop sign
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_furniture',
   '/levels/beamng_earth/art/shapes/beamngEarth/regional_signs',
   ECA .. 'trees/trees_oak', ECA .. 'trees/trees_beech', ECA .. 'trees/trees_aspen', ECA .. 'trees/trees_douglasfir',

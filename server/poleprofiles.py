@@ -171,6 +171,7 @@ def lamp_country_selector(profile, frame):
 
 
 G_JP_SIGNAL = "jp_signal"
+G_JP_STOP = "jp_stop"           # (japan/build_jp_stop.py: 330-A, the red inverted triangle 止まれ / STOP)
 
 
 def japan_signals(rows, frame):
@@ -182,8 +183,8 @@ def japan_signals(rows, frame):
         return rows
     out = []
     for r in rows:
-        if r[0] in ("signal", "signal_left") and jp(float(r[1]), float(r[2]), float(r[3])):
-            r = [G_JP_SIGNAL] + list(r[1:])
+        if r[0] in ("signal", "signal_left", "stop") and jp(float(r[1]), float(r[2]), float(r[3])):
+            r = [G_JP_STOP if r[0] == "stop" else G_JP_SIGNAL] + list(r[1:])
         out.append(r)
     return out
 
