@@ -69,13 +69,13 @@ PROVENANCE = {
 # the photo tint: Sentinel-2's chroma (YCbCr) mixed into the photo where the grass mask is set
 TINT_ON = os.environ.get("BNE_JP_GRASSTINT", "1") != "0"
 TINT_MIX = 0.9              # share of the way the photo's chroma goes to the (scaled) reference's, at full grass
-TINT_CHROMA = 1.8           # the reference's chroma (distance from grey) times this: tone-mapped Sentinel-2 is dull
-TINT_LUM = 1.1              # the photo's brightness times this at full grass (its own detail stays)
+TINT_CHROMA = 2.1           # the reference's chroma (distance from grey) times this: tone-mapped Sentinel-2 is dull
+TINT_LUM = 0.85             # the photo's brightness times this at full grass (its own detail stays)
 TINT_FLATTEN = 0.35         # share of the photo's brightness detail (above the reference's scale) taken out at full
                             # grass: a mown pasture is an even carpet, the dry-season photo's tufts and tracks are not
 TINT_BLUR_PX = 1.0          # the reference's blur (its own texels)
 FOREST_KEY = 1              # bump when the forest kinds' use changes: the trees of the cells with forest data are rebuilt
-TINT_KEY = 2                # bump when the formula changes: far textures and block photos made with it are rebuilt
+TINT_KEY = 3                # bump when the formula changes: far textures and block photos made with it are rebuilt
 
 
 def tint_active():
