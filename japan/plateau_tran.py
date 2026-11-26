@@ -57,7 +57,7 @@ CLASS_MAX = {"tertiary": 4, "unclassified": 2, "residential": 2, "living_street"
 CAR = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street"}
 WIDEN_MIN = 1.0                 # m a two-way street's measured carriageway is over the lanes' width before it is kept
 WIDEN_MAX = 2.5                 # m it may be over lanes x LANE_W at most
-VERSION_KEY = 5                 # bump when the rule changes (with the data's manifest version: cache keys)
+VERSION_KEY = 7                 # bump when the rule changes (with the data's manifest version: cache keys)
 
 
 # ------------------------------------------------------------------------------------------------ cells
@@ -272,9 +272,11 @@ def apply(key, feats):
     short = []
     wt = feats.rules.get("width")
     has_w = set(np.asarray(wt.feature).tolist()) if wt is not None and len(wt.feature) else set()
+    unmeasured = []
     for i in range(n):
-        if sub[i] != "road" or cls[i] not in CAR or np.isfinite(lanes[i]) or np.isfinite(osm[i]):
+        if sub[i] != "road" or cls[i] not in CAR:
             continue
+        known = np.isfinite(lanes[i]) or np.isfinite(osm[i])
         parts = feats.parts(i)
         if len(parts) != 1 or len(parts[0]) != 1:
             continue
@@ -282,19 +284,21 @@ def apply(key, feats):
         line = np.stack([(ll[:, 0] - lon0) * kx, (ll[:, 1] - lat0) * 110540.0], 1)
         got = measure(line, polys)
         if got is None:
-            short.append((i, ll[0], ll[-1]))
+            unmeasured.append((i, ll[0], ll[-1]))
+            if not known:
+                short.append((i, ll[0], ll[-1]))
             continue
-        oneway = ow is not None and str(ow[i]) in ("yes", "1", "-1", "true")
-        lanes[i] = osm[i] = lanes_for(got[0], got[1], oneway, str(cls[i]))
-        src[i] = "plateau"
-        changed += 1
-        if not oneway and i not in has_w:
-            wide.append((i, carriage_for(got[0], got[1], False), int(lanes[i])))
+        if not known:
+            oneway = ow is not None and str(ow[i]) in ("yes", "1", "-1", "true")
+            lanes[i] = osm[i] = lanes_for(got[0], got[1], oneway, str(cls[i]))
+            src[i] = "plateau"
+            changed += 1
+        wide.append((i, got[0], got[1]))
     changed += _carry(feats, short, lanes, osm, src, sub, cls, ow)
     if changed:
         a["lane_count"], a["osm_lanes"], a["lane_source"] = lanes, osm, src
     if wide:
-        _widths(feats, wide)
+        _widths(feats, wide, np.where(np.isfinite(lanes), lanes, osm), unmeasured, has_w)
     return feats
 
 
@@ -334,17 +338,54 @@ def _carry(feats, short, lanes, osm, src, sub, cls, ow):
     return n
 
 
-def _widths(feats, wide):
-    """feats' width rules with the streets of wide [(i, carriage, lanes)] the lanes draw narrower added (widen_to)."""
+def _widths(feats, wide, lanes, unmeasured=(), has_w=frozenset()):
+    """feats' width rules with the ways of wide [(i, road area W, offset)] the lanes draw narrower than their measured
+    carriageway added (widen_to): the two-way streets', and the one-way carriageways' of a divided road (out to a
+    MEDIAN_MIN median: Hakata's Sumiyoshi-dori, 40 m between its buildings, its old tramway's reservation now lanes,
+    drew 10 m carriageways round a 6 m raised median). Then the one-way pieces too short to measure (unmeasured [(i,
+    first, last)]: inside a junction) take the narrowest rule of their street's (same name and class) pieces they
+    join, along chains of them (the junction's 5 m pieces round an 8 m median were concrete blocks in its middle)."""
     import mapgeom
     import roads as roadsmod
     sp = roadsmod.road_specs(feats)
-    add = []
-    for i, carriage, lanes in wide:
-        drawn = sp[i].width if i < len(sp) and sp[i] is not None else None
-        w = widen_to(carriage, lanes, float(drawn)) if drawn is not None and np.isfinite(drawn) else None
+    add = {}
+    for i, W, off in wide:
+        s_ = sp[i] if i < len(sp) else None
+        if s_ is None or not np.isfinite(s_.width) or not np.isfinite(lanes[i]):
+            continue
+        dual = s_.oneway and abs(off) > DUAL_OFFSET * W
+        if (s_.oneway and not dual) or (not dual and i in has_w):
+            continue                                # (a one-way street of its own: its lanes as they are; a mapped
+                                                    # two-way width kept; a divided road's carriageway measured over
+                                                    # its mapped width: Sumiyoshi-dori's width=10 for four lanes)
+        w = widen_to(carriage_for(W, off, dual), int(lanes[i]), float(s_.width))
         if w is not None:
-            add.append((i, w))
+            add[i] = w
+    name = feats.attrs.get("name")
+    if name is not None and add:
+        ends = {}
+        for i, first, last in unmeasured:
+            for p in (first, last):
+                ends.setdefault(_key(p), []).append(i)
+        for i in add:
+            ll = feats.parts(i)[0][0]
+            for p in (ll[0], ll[-1]):
+                ends.setdefault(_key(p), []).append(i)
+        for _ in range(4):                          # (a chain of junction pieces: one more link each round)
+            grew = False
+            for i, first, last in unmeasured:
+                s_ = sp[i] if i < len(sp) else None
+                if i in add or s_ is None or not s_.oneway or not str(name[i]):
+                    continue
+                got = [add[j] for p in (first, last) for j in ends.get(_key(p), ())
+                       if j != i and j in add and str(name[j]) == str(name[i])
+                       and str(feats.attrs["class"][j]) == str(feats.attrs["class"][i])]
+                if got and min(got) > float(s_.width) + WIDEN_MIN:
+                    add[i] = float(min(got))
+                    grew = True
+            if not grew:
+                break
+    add = sorted(add.items())
     feats.__dict__.pop("_road_specs", None)         # (made above for the drawn widths: made again with the rules)
     feats.__dict__.pop("_spec_inputs", None)
     if not add:
@@ -353,10 +394,11 @@ def _widths(feats, wide):
     fi = np.array([i for i, _ in add], np.int32)
     val = np.array([w for _, w in add], np.float64)
     if t is not None and len(t.feature):
-        fi = np.concatenate([np.asarray(t.feature, np.int32), fi])
-        val = np.concatenate([np.asarray(t.value, np.float64), val])
-        st = np.concatenate([np.asarray(t.start, np.float32), np.zeros(len(add), np.float32)])
-        en = np.concatenate([np.asarray(t.end, np.float32), np.ones(len(add), np.float32)])
+        keep = ~np.isin(np.asarray(t.feature, np.int32), fi)      # (the features' own rows replaced)
+        fi = np.concatenate([np.asarray(t.feature, np.int32)[keep], fi])
+        val = np.concatenate([np.asarray(t.value, np.float64)[keep], val])
+        st = np.concatenate([np.asarray(t.start, np.float32)[keep], np.zeros(len(add), np.float32)])
+        en = np.concatenate([np.asarray(t.end, np.float32)[keep], np.ones(len(add), np.float32)])
     else:
         st, en = np.zeros(len(add), np.float32), np.ones(len(add), np.float32)
     feats.rules["width"] = mapgeom.RuleTable(fi, val, st, en)
