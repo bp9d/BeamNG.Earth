@@ -17,7 +17,8 @@ width W, their half difference the way's offset from the area's middle. Medians 
 - a one-way way off the middle (|offset| > DUAL_OFFSET x W: one carriageway of a dual road): its carriageway is twice
   the smaller of (W/2 - sidewalk - |offset|) and (|offset| - MEDIAN_MIN / 2);
 - else the carriageway is W less two sidewalks (none on a street under NO_WALK_W);
-sidewalk = WALK_SHARE x W within WALK_MIN..WALK_MAX, lanes = carriageway / LANE_W rounded, 1..MAX_LANES. Kokura's
+sidewalk = WALK_SHARE x W within WALK_MIN..WALK_MAX, lanes = carriageway / LANE_W rounded, 1..MAX_LANES (a two-way
+way's to an even count, one under 1.5 lanes). Kokura's
 小倉停車場線 (OpenStreetMap: lanes=3 each way) measures W 41.4 m, offset 7-9 m: 3 lanes.
 
 A two-way street the lanes draw narrower than its measured carriageway by more than WIDEN_MIN m also gets a width rule
@@ -56,7 +57,7 @@ CLASS_MAX = {"tertiary": 4, "unclassified": 2, "residential": 2, "living_street"
 CAR = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street"}
 WIDEN_MIN = 1.0                 # m a two-way street's measured carriageway is over the lanes' width before it is kept
 WIDEN_MAX = 2.5                 # m it may be over lanes x LANE_W at most
-VERSION_KEY = 3                 # bump when the rule changes (with the data's manifest version: cache keys)
+VERSION_KEY = 5                 # bump when the rule changes (with the data's manifest version: cache keys)
 
 
 # ------------------------------------------------------------------------------------------------ cells
@@ -228,9 +229,15 @@ def carriage_for(width, offset, oneway):
 
 
 def lanes_for(width, offset, oneway, cls=None):
-    """The lane count of a way of class cls in a road area `width` m wide, `offset` m off its middle."""
+    """The lane count of a way of class cls in a road area `width` m wide, `offset` m off its middle: a two-way way's
+    even (as many each way: a 12.5 m carriageway was three, Munakata's four-lane street drew 3 lanes, the user
+    2026-11-27), one where it holds under two."""
     carriage = carriage_for(width, offset, oneway)
-    return int(min(CLASS_MAX.get(cls, MAX_LANES), max(1, round(carriage / LANE_W))))
+    cap = CLASS_MAX.get(cls, MAX_LANES)
+    n = carriage / LANE_W
+    if oneway or n < 1.5 or cap < 2:
+        return int(min(cap, max(1, round(n))))
+    return int(min(cap // 2 * 2, 2 * max(1, round(n / 2.0))))
 
 
 def widen_to(carriage, lanes, drawn):
@@ -262,6 +269,7 @@ def apply(key, feats):
     polys = _polys_local(data, lat0, lon0)
     changed = 0
     wide = []
+    short = []
     wt = feats.rules.get("width")
     has_w = set(np.asarray(wt.feature).tolist()) if wt is not None and len(wt.feature) else set()
     for i in range(n):
@@ -274,6 +282,7 @@ def apply(key, feats):
         line = np.stack([(ll[:, 0] - lon0) * kx, (ll[:, 1] - lat0) * 110540.0], 1)
         got = measure(line, polys)
         if got is None:
+            short.append((i, ll[0], ll[-1]))
             continue
         oneway = ow is not None and str(ow[i]) in ("yes", "1", "-1", "true")
         lanes[i] = osm[i] = lanes_for(got[0], got[1], oneway, str(cls[i]))
@@ -281,11 +290,48 @@ def apply(key, feats):
         changed += 1
         if not oneway and i not in has_w:
             wide.append((i, carriage_for(got[0], got[1], False), int(lanes[i])))
+    changed += _carry(feats, short, lanes, osm, src, sub, cls, ow)
     if changed:
         a["lane_count"], a["osm_lanes"], a["lane_source"] = lanes, osm, src
     if wide:
         _widths(feats, wide)
     return feats
+
+
+def _key(p):
+    return (round(float(p[0]), 6), round(float(p[1]), 6))
+
+
+def _carry(feats, short, lanes, osm, src, sub, cls, ow):
+    """Lane counts (in place) for the pieces too short to measure (short [(i, first, last lon / lat)]) between two of
+    their class that have one, the same at both ends (a 20 m piece of Munakata's four-lane street drew two lanes
+    between its four-lane neighbours). The count of pieces given one."""
+    if not short:
+        return 0
+    ends = {}
+    for j in range(len(feats)):
+        if sub[j] != "road" or cls[j] not in CAR:
+            continue
+        a0, b0 = feats.coord_off[feats.ring_off[feats.part_off[j]]], feats.coord_off[feats.ring_off[feats.part_off[j]] + 1]
+        if b0 - a0 < 2:
+            continue
+        for p in (feats.lonlat[a0], feats.lonlat[b0 - 1]):
+            ends.setdefault(_key(p), []).append(j)
+
+    def one_way(j):
+        return ow is not None and str(ow[j]) in ("yes", "1", "-1", "true")
+    n = 0
+    for i, first, last in short:
+        got = []
+        for p in (first, last):
+            vals = {float(lanes[j]) for j in ends.get(_key(p), ()) if j != i and cls[j] == cls[i]
+                    and np.isfinite(lanes[j]) and one_way(j) == one_way(i)}
+            got.append(vals)
+        if all(len(v) == 1 for v in got) and got[0] == got[1]:
+            lanes[i] = osm[i] = got[0].pop()
+            src[i] = "plateau"
+            n += 1
+    return n
 
 
 def _widths(feats, wide):

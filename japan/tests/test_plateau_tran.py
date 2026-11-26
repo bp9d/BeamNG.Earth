@@ -41,8 +41,31 @@ class LanesTest(unittest.TestCase):
     def test_two_way_streets(self):
         self.assertEqual(pt.lanes_for(6.0, 0.0, False, "residential"), 2)      # no sidewalks under NO_WALK_W
         self.assertEqual(pt.lanes_for(4.0, 0.0, False, "residential"), 1)
-        self.assertEqual(pt.lanes_for(15.0, 0.0, False, "tertiary"), 3)
+        self.assertEqual(pt.lanes_for(15.0, 0.0, False, "tertiary"), 2)      # (10.5 m: two each way would be 2.6 m)
+        self.assertEqual(pt.lanes_for(17.9, 0.5, False, "tertiary"), 4)      # Munakata's four-lane street (12.5 m)
+        self.assertEqual(pt.lanes_for(30.0, 0.0, False, "primary"), 4)       # (an even count under MAX_LANES)
+        self.assertEqual(pt.lanes_for(5.0, 0.0, False, "unclassified"), 1)
         self.assertEqual(pt.lanes_for(40.0, 0.5, False, "residential"), 2)     # capped by class
+
+    def test_short_piece_takes_its_neighbours_lanes(self):
+        class F:            # three pieces end to end along one street: 4 lanes, unmeasured, 4 lanes; a side road
+            lonlat = np.array([[0, 0], [0, 1e-3], [0, 1e-3], [0, 1.2e-3], [0, 1.2e-3], [0, 3e-3], [0, 1e-3], [1e-3, 1e-3]],
+                              np.float64)
+            part_off = np.array([0, 1, 2, 3, 4])
+            ring_off = np.array([0, 1, 2, 3, 4])
+            coord_off = np.array([0, 2, 4, 6, 8])
+
+            def __len__(self):
+                return 4
+        sub = np.array(["road"] * 4)
+        cls = np.array(["tertiary", "tertiary", "tertiary", "residential"])
+        lanes = np.array([4.0, np.nan, 4.0, 2.0])
+        osm, src = lanes.copy(), np.array(["plateau", "", "osm-way", "plateau"], dtype="<U16")
+        n = pt._carry(F(), [(1, F.lonlat[2], F.lonlat[3])], lanes, osm, src, sub, cls, None)
+        self.assertEqual((n, lanes[1], src[1]), (1, 4.0, "plateau"))
+        lanes[2] = 2.0                                              # (the two ends disagree: left as it is)
+        lanes[1] = np.nan
+        self.assertEqual(pt._carry(F(), [(1, F.lonlat[2], F.lonlat[3])], lanes, osm, src, sub, cls, None), 0)
 
     def test_widen(self):
         self.assertIsNone(pt.widen_to(3.5, 1, 3.0))                 # (within WIDEN_MIN of the drawn: as drawn)
