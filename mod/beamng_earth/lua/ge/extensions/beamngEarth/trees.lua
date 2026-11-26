@@ -36,9 +36,6 @@ M.TILE_CAP = { { 300, 6000 }, { 700, 2400 }, { 1500, 900 }, { 1e9, 400 } }
 M.CLUMP_M = 200
 M.FAR_ONLY = { conifer_clump = true, deciduous_clump = true, oak_west_clump = true, mediterranean_clump = true,
   eucalyptus_clump = true }
--- groups shown only on tiles at least this far (m, a tile's nearest point): Japan's far grass tufts stand where the 3D
--- grass (groundcover.lua, up to ~100 m on Far) does not reach
-M.GROUP_MIN_M = { grass_clump = 80 }
 -- small props only near the player (2026-10-14, Fells Point at street level: ~10 ms a frame for the Forest
 -- with a door on every house out to 300 m): the tile distance (m) beyond which a group is not shown
 -- rocks only over the fine ground (farfield.NEAR_RADII: L0 within 400 m): beyond it the coarser tiles round off the
@@ -325,14 +322,6 @@ M.CATALOG = {
   silage_n = { { '/assets/meshes/props/race_event/equipment/s_haybaleround_alt_01', 1.18 } },
   mediterranean_clump = { { IT .. 'trees/trees_italy/holm_oak_filler_center', 13.9 } },
   eucalyptus_clump = { { WCA .. 'trees/trees_eucalyptus/eucalyptus_group', 20.3 } },
-  -- Japan's far grass tufts (server vegetation._jp_grass, the japan/ provider's vegetation map): East Coast USA's
-  -- 3d_grass_test long grass cards (0.5 m, scaled to the item's 0.8-1.5 m), shown only beyond the 3D grass
-  -- (GROUP_MIN_M), still
-  grass_clump = {
-    { ECA .. 'groundcover/3d_grass_test/s_grass_green_long_01', 0.5 },
-    { ECA .. 'groundcover/3d_grass_test/s_grass_green_long_02', 0.5 },
-    { ECA .. 'groundcover/3d_grass_test/s_grass_green_long_03', 0.5 },
-  },
   -- regional trees (server vegetation.regional's zones; heights from the shapes' bounds, the asset survey 2026-11-10):
   -- Australia's eucalypts (West Coast USA's), temperate Europe's riverside poplars and North America's hot-desert
   -- creosote bushes (Automation Test Track's)
@@ -536,8 +525,6 @@ M.GROUP_MAX_M.barn = 800
 M.GROUP_MAX_M.golfflag = 400
 M.GROUP_MAX_M.vine = 450
 M.GROUP_MAX_M.creosote = 250       -- (as the other shrubs)
-M.GROUP_MAX_M.grass_clump = 800    -- (Japan's far grass tufts: their ranks end them at ~700 m anyway)
-M.NO_COLLIDE.grass_clump = true
 M.NO_COLLIDE.creosote = true
 M.CATALOG.straw_s, M.CATALOG.silage_s = M.CATALOG.straw_n, M.CATALOG.silage_n
 for _, g in ipairs({ 'straw_n', 'straw_s', 'silage_n', 'silage_s' }) do M.GROUP_MAX_M[g] = 400; M.ONE_SPELLING[g] = true end
@@ -603,7 +590,6 @@ local MATERIALS = {
   '/levels/driver_training/art/shapes/buildings',     -- the mapped straight-mast lamp's (15 materials)
   JV .. 'misc',     -- the cell tower
   HIR .. 'groundcover',     -- the clover and daisy patches and ferns of a roundabout's island (server roundabouts.py)
-  ECA .. 'groundcover/3d_grass_test',     -- Japan's far grass tufts (grass_clump)
   '/levels/hirochi_raceway/art/shapes/buildings',     -- the stock barn
   '/levels/small_island/art/shapes/buildings',     -- the rooftop water tank
   -- the toll booth's (its kerbs, glass, trim and lamps)
@@ -1841,7 +1827,6 @@ function M.update(anchorId, player, view, frameMs, fill)
         elseif f[b + F_SCALE] < 0 and dist > M.CLUMP_M then
           r = 2
         end
-        if g and M.GROUP_MIN_M[g] and dist < M.GROUP_MIN_M[g] then r = 2 end
         if g and M.groupOff[g] then r = 2 end    -- a group the player turned off (setGroupEnabled)
         -- a group this mod has no shapes for (a newer server's): left out, not drawn as a tree
         if g and not M.CATALOG[g] then

@@ -74,8 +74,7 @@ TINT_LUM = 0.85             # the photo's brightness times this at full grass (i
 TINT_FLATTEN = 0.35         # share of the photo's brightness detail (above the reference's scale) taken out at full
                             # grass: a mown pasture is an even carpet, the dry-season photo's tufts and tracks are not
 TINT_BLUR_PX = 1.0          # the reference's blur (its own texels)
-CLUMPS_ON = os.environ.get("BNE_JP_GRASSCLUMPS", "1") != "0"     # vegetation._jp_grass: the far grass tufts
-FOREST_KEY = 2              # bump when the forest kinds' use changes: the trees of the cells with forest data are rebuilt
+FOREST_KEY = 1              # bump when the forest kinds' use changes: the trees of the cells with forest data are rebuilt
 TINT_KEY = 3                # bump when the formula changes: far textures and block photos made with it are rebuilt
 
 
@@ -83,11 +82,7 @@ def tint_active():
     return TINT_ON and VERSION > 0
 
 
-RULES = 2                   # bump when how the masks are used elsewhere changes (the verges): mapdata.versions() has it
-
-
-def clumps_active():
-    return CLUMPS_ON and VERSION > 0
+RULES = 1                   # bump when how the masks are used elsewhere changes (the verges): mapdata.versions() has it
 
 
 def tint_key():
@@ -251,15 +246,12 @@ def forest(lat, lon):
 
 
 def forest_tag(x, y):
-    """A cache-name suffix for a z14 cell's 3D trees (vegetation.py): "" unless the cell has data (forest kinds, or grass
-    for the far tufts), else a tag with the data's version, so a conversion rebuilds those cells' trees only (every
-    other cell keeps its file)."""
+    """A cache-name suffix for a z14 cell's 3D trees (vegetation.py): "" unless the cell has forest data, else a tag with
+    the data's version, so a conversion rebuilds those cells' trees only (every other cell keeps its file)."""
     if VERSION <= 0:
         return ""
     m = _mask_of(x, y)
-    if m is None or (m[1] is None and not clumps_active()):
-        return ""
-    return f"-jpf{FOREST_KEY}.{VERSION}" + ("" if clumps_active() else "n")
+    return f"-jpf{FOREST_KEY}.{VERSION}" if m is not None and m[1] is not None else ""
 
 
 def forest_groups(group, lat, lon, is_tree, u, g_conifer, g_deciduous):

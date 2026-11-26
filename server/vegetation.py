@@ -64,21 +64,11 @@ KIND_TREE, KIND_BUSH, KIND_ROCK = 0, 1, 2
 GROUPS = ("deciduous", "conifer", "shrub", "rock", "pine_west", "palm", "juniper", "desert_shrub", "desert_rock",
           "oak_west", "tropical", "mediterranean", "conifer_clump", "deciduous_clump", "oak_west_clump",
           "mediterranean_clump", "vine", "straw_n", "straw_s", "silage_n", "silage_s", "eucalyptus",
-          "eucalyptus_clump", "poplar", "creosote", "grass_clump")
+          "eucalyptus_clump", "poplar", "creosote")
 (G_DECIDUOUS, G_CONIFER, G_SHRUB, G_ROCK, G_PINE_WEST, G_PALM, G_JUNIPER, G_DESERT_SHRUB, G_DESERT_ROCK,
  G_OAK_WEST, G_TROPICAL, G_MEDITERRANEAN, G_CONIFER_CLUMP, G_DECIDUOUS_CLUMP, G_OAK_WEST_CLUMP,
  G_MEDITERRANEAN_CLUMP, G_VINE, G_STRAW_N, G_STRAW_S, G_SILAGE_N, G_SILAGE_S, G_EUCALYPTUS, G_EUCALYPTUS_CLUMP,
- G_POPLAR, G_CREOSOTE, G_GRASS_CLUMP) = range(26)
-# Japan's grassland seen from afar (japan/jpveg.py; the user, 2026-11-26: the 3D grass only grows within ~100 m, the
-# pastures beyond are bare ground): tufts of the stock grass cards (trees.lua grass_clump: East Coast USA's
-# 3d_grass_test long grass, scaled up) on a world-fixed grid of JP_GRASS_CELL_M where the vegetation map has grass and
-# nothing stands, still (Forest items, no wind), shown only beyond the 3D grass (trees.lua GROUP_MIN_M). Their ranks
-# (JP_GRASS_RANK) sit above most trees' share of a far tile's cap: with trees.lua's RINGS (1.0 to 300 m, 0.6 to 700 m,
-# 0.35 to 1500 m) they show out to ~700 m and never push the trees of a capped far tile out (Aso's grass cell has ~37k
-# of them against ~13k trees and bushes).
-JP_GRASS_CELL_M = 12.0
-JP_GRASS_SIZE = (0.8, 1.5)          # m tall (the item's height: the mod scales the 0.5 m card to it)
-JP_GRASS_RANK = (0.35, 0.6)
+ G_POPLAR, G_CREOSOTE) = range(25)
 # Far clumps (GitHub #1074, "trees cost too much"; the asset survey 2026-11-10): a forest's canopy trees gathered on a
 # world-fixed grid of about CLUMP_CELL_M squares (a whole number of them a geotile: none straddles two); a square with
 # CLUMP_MIN of them gets one item of a stock clump shape (trees.lua's *_clump groups: East Coast USA's
@@ -570,44 +560,7 @@ class Vegetation:
         hedges = farm_foliage(lu, chm, blocked, bounds)
         rows = vineyard_items(lu, chm, blocked, bounds)
         bales = bale_items(lu, chm, blocked, bounds)
-        grass = self._jp_grass(cd, blocked | paved | orchard | vines, chm, hs)
-        return _concat_all([tree, scatter, edge, planted, hedges, rows, bales, grass])
-
-    def _jp_grass(self, cd, blocked, chm, hs):
-        """Japan's far grass tufts (JP_GRASS_*): where the vegetation map has grass, off the blocked pixels and the
-        canopy (anything BUSH_MIN_M tall). Nothing outside the converted area, or with BNE_JP_GRASSCLUMPS=0."""
-        jv = japanmods.jpveg()
-        if jv is None or not jv.clumps_active():
-            return _empty()
-        lon0, lat0, lon1, lat1 = cd.bounds
-        ex0, ey0 = _to3857(lon0, lat0)
-        ex1, ey1 = _to3857(lon1, lat1)
-        s = JP_GRASS_CELL_M * _merc_k((lat0 + lat1) / 2)
-        GI, GJ = np.meshgrid(np.arange(math.floor(ex0 / s), math.ceil(ex1 / s)),
-                             np.arange(math.floor(ey0 / s), math.ceil(ey1 / s)))
-        GI, GJ = GI.ravel(), GJ.ravel()
-        px = (GI + _hash01(GI, GJ, 51)) * s
-        py = (GJ + _hash01(GI, GJ, 52)) * s
-        c_ = np.floor((px - chm.x0) / chm.dx).astype(np.int64)
-        r_ = np.floor((chm.y0 - py) / chm.dy).astype(np.int64)
-        ok = (px >= ex0) & (px < ex1) & (py > ey0) & (py <= ey1) & (c_ >= 0) & (c_ < hs.shape[1]) \
-            & (r_ >= 0) & (r_ < hs.shape[0])
-        ok[ok] &= ~blocked[r_[ok], c_[ok]] & (hs[r_[ok], c_[ok]] < BUSH_MIN_M)
-        if not ok.any():
-            return _empty()
-        GI, GJ, px, py = GI[ok], GJ[ok], px[ok], py[ok]
-        lon, lat = _to4326(px, py)
-        g = jv.grass(lat, lon) > 0
-        if not g.any():
-            return _empty()
-        GI, GJ, lon, lat = GI[g], GJ[g], lon[g], lat[g]
-        n = len(lon)
-        size = JP_GRASS_SIZE[0] + (JP_GRASS_SIZE[1] - JP_GRASS_SIZE[0]) * _hash01(GI, GJ, 53)
-        rank = JP_GRASS_RANK[0] + (JP_GRASS_RANK[1] - JP_GRASS_RANK[0]) * _hash01(GI, GJ, 54)
-        return Items(lon, lat, size.astype(np.float32), (size * 1.5).astype(np.float32),
-                     np.full(n, KIND_BUSH, np.uint8), np.full(n, G_GRASS_CLUMP, np.uint8), rank.astype(np.float32),
-                     (_hash01(GI, GJ, 55) * 360.0).astype(np.float32),
-                     (0.8 + 0.4 * _hash01(GI, GJ, 56)).astype(np.float32))
+        return _concat_all([tree, scatter, edge, planted, hedges, rows, bales])
 
     def _edge(self, cd, lc, blocked, road, chm, hs):
         """The thicket along forest edges beside roads (EDGE_*), outside the dry West."""
