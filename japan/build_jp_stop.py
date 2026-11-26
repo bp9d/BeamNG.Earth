@@ -31,6 +31,11 @@ VFS = "/levels/beamng_earth/art/shapes/beamngEarth/jp_signs"
 OUT = ROOT / "mod/beamng_earth" / VFS.lstrip("/")
 NAME = "bne_jp_stop"
 FACE, STEEL, BACK = "bne_jp_stop_face", "bne_jp_sign_steel", "bne_jp_sign_back"
+# Japan's speed-limit numbers (規制標識 323: blue on white in the red ring): the stock lettering material's glyphs
+# (roadside/exit.materials.json's bne_guide_letters_black) in the signs' blue; signstream swaps it in Japan
+LETTERS_BLUE = "bne_jp_letters_blue"
+LETTERS_OPACITY = "/levels/beamng_earth/art/shapes/beamngEarth/roadside/sign_letters_o.data.dds"
+SIGN_BLUE = [0.0, 0.06, 0.30, 1.0]     # (linear: about sRGB 0, 70, 150)
 TEX = 512
 SS = 2                          # supersampling
 HEIGHT = 3.0                    # catalog height (the stock stop sign's: furniture rows carry 3.0)
@@ -302,6 +307,9 @@ def build(out=OUT):
                            roughnessFactor=0.48, metallicFactor=0.0, retroreflectivity=0.8),
             STEEL: material(STEEL, baseColorFactor=[0.62, 0.64, 0.65, 1], metallicFactor=0.6, roughnessFactor=0.45),
             BACK: material(BACK, baseColorFactor=[0.55, 0.57, 0.58, 1], metallicFactor=0.5, roughnessFactor=0.55)}
+    mats[LETTERS_BLUE] = dict(material(LETTERS_BLUE, baseColorFactor=SIGN_BLUE, roughnessFactor=0.65, metallicFactor=0.0,
+                                       opacityMap=LETTERS_OPACITY, opacityFactor=1.0),
+                              castShadows=False, alphaTest=True, alphaRef=64, translucent=False)
     (out / "main.materials.json").write_text(json.dumps(mats, indent=2) + "\n", encoding="utf-8")
     (out / "SIGN_ART.NOTICE.md").write_text(
         "# Japan's sign faces\n\n"

@@ -77,6 +77,24 @@ class StopSignTest(unittest.TestCase):
         self.assertTrue(0.05 < white[30:80, 30:100].mean() < 0.6)   # (the letters)
 
 
+class SpeedSignTest(unittest.TestCase):
+    def test_numbers_blue_in_japan(self):
+        import json
+        import signstream
+        import speedsigns
+        import build_jp_stop as b
+        mesh = (np.zeros((3, 3)), np.zeros((1, 3), int), np.zeros((3, 2)), list(speedsigns.MATERIALS), np.zeros(1, int))
+        got = signstream._japan_letters(mesh)
+        self.assertIn(b.LETTERS_BLUE, got[3])
+        self.assertNotIn("bne_guide_letters_black", got[3])
+        self.assertEqual(len(got[3]), len(speedsigns.MATERIALS))     # (the indices stay)
+        mats = json.loads((b.OUT / "main.materials.json").read_text(encoding="utf-8"))
+        self.assertEqual(mats[b.LETTERS_BLUE]["Stages"][0]["opacityMap"], b.LETTERS_OPACITY)
+        stock = json.loads((ROOT / "mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth/roadside/"
+                                   "exit.materials.json").read_text(encoding="utf-8"))
+        self.assertEqual(stock["bne_guide_letters_black"]["Stages"][0]["opacityMap"], b.LETTERS_OPACITY)  # (packaged)
+
+
 class LitSignalTest(unittest.TestCase):
     def test_lenses_on_the_switchable_bands(self):
         import build_jp_props as b

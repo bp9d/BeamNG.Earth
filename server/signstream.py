@@ -89,6 +89,8 @@ def build_tile(md, frame, aid, tx, ty, elev, out_dir, vfs_dir, urban=None, width
     german = _german(source, frame, tx, ty)
     autobahn = _autobahn(md, frame, tx, ty, elev, context, left_hand) if german else None
     speeds = _speeds(frame, tx, ty, elev, context, decks, left_hand, mph, speedsigns.style(country, us), dej, towns)
+    if speeds is not None and (country or '').upper() == 'JP':
+        speeds = _japan_letters(speeds)
     dir_mesh, dir_faces = (_dirs(md, frame, tx, ty, elev, context, decks, left_hand, mph, out_dir, vfs_dir, aid,
                                  autobahn=german) if dirs else (None, {}))
     rsign_mesh = _rsigns(md, frame, tx, ty, elev, context, decks, left_hand, mph, country) if rsigns else None
@@ -121,6 +123,16 @@ def build_tile(md, frame, aid, tx, ty, elev, out_dir, vfs_dir, urban=None, width
 
 
 _warned = -float('inf')
+
+
+def _japan_letters(mesh):
+    """A speed-limit mesh with its numbers in Japan's sign blue (japan/build_jp_stop.py's bne_jp_letters_blue: 規制標識
+    323), with the japan/ provider; the mesh itself otherwise."""
+    import japanmods
+    if japanmods.gsidem() is None or not isinstance(mesh, tuple) or len(mesh) != 5:
+        return mesh
+    p, t, uv, mats, mi = mesh
+    return p, t, uv, ['bne_jp_letters_blue' if m == 'bne_guide_letters_black' else m for m in mats], mi
 
 
 def _speeds(frame, tx, ty, elev, context, decks, left_hand, mph, face, de_on=False, towns=None):
