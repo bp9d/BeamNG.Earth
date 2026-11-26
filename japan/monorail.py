@@ -33,6 +33,8 @@ PIER_STEP = 30.0
 PIER_SLIDE = (2.0, 4.0, 6.0)    # m along the line a pier on a carriageway is tried at, either way, before an arm
 PIER_CLEAR = 0.95               # m from a carriageway's drawn edge to a column's axis (its radius 0.75 and a kerb: a
                                 # 2 m median holds one, as by Kokura station)
+PIER_CLEAR_MIN = 0.5            # m: ... where none stands that clear, this (the column on the kerb line: medians of
+                                # 1-2 m once PLATEAU widened the carriageways, 150 m of beam stood unsupported)
 PIER_SIDE_STEP = 0.25           # m: the column's offset from the beam tried in these steps, up to the longest arm
 DRIVE = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street",
          "service"}
@@ -123,14 +125,14 @@ def clear_of(segs):
     """clear(p (2,)) -> is a column at p PIER_CLEAR off every carriageway of segs (a, b, half)?"""
     a, b, half = segs
 
-    def clear(p):
+    def clear(p, margin=PIER_CLEAR):
         if not len(a):
             return True
         d = b - a
         L = np.einsum("ij,ij->i", d, d)
         t = np.clip(np.einsum("ij,ij->i", p - a, d) / np.where(L > 0, L, 1.0), 0.0, 1.0)
         q = a + t[:, None] * d
-        return bool((np.hypot(*(p - q).T) - half >= PIER_CLEAR).all())
+        return bool((np.hypot(*(p - q).T) - half >= margin).all())
     return clear
 
 
@@ -150,7 +152,18 @@ def _at(xy, s, at):
 
 def _pier(xy, s, total, at, clear):
     """(group, x, y, yaw) of the pier for arc length at: under the beam, slid along the line, or beside the road on an
-    arm (its yaw from the column toward the beam); None where none stands clear."""
+    arm (its yaw from the column toward the beam), PIER_CLEAR off the carriageways, else PIER_CLEAR_MIN; None where
+    none stands."""
+    if clear is None:
+        return _pier_at(xy, s, total, at, None)
+    for margin in (PIER_CLEAR, PIER_CLEAR_MIN):
+        got = _pier_at(xy, s, total, at, lambda p, m=margin: clear(p, m))
+        if got is not None:
+            return got
+    return None
+
+
+def _pier_at(xy, s, total, at, clear):
     def tangent(u):
         i = min(max(int(np.searchsorted(s, u)), 1), len(xy) - 1)
         d = xy[i] - xy[i - 1]
