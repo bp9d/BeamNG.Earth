@@ -19,7 +19,7 @@ import math
 
 import numpy as np
 
-VERSION = 1                     # (mapdata.versions()' "jproads")
+VERSION = 2                     # (mapdata.versions()' "jproads")
 MIN_LANE_W = 2.6                # m a lane under which a capped piece is re-measured
 STEP_M = 4.0
 END_T = 0.02                    # a nearest point within this share of a segment's ends of the partner's ends: an end
@@ -79,11 +79,81 @@ def beside(a, b, gap=(4.0, 45.0), share=0.6, cos_par=math.cos(math.radians(25.0)
     return float(np.median(ok)) if ok and len(ok) >= share * len(p) else None
 
 
+JUNCTION_SHARE = 0.6            # a piece this much inside PLATEAU's junction areas (sectionType 4) ...
+JUNCTION_MAX_M = 60.0           # ... and no longer: a piece across a junction
+JUNCTION_STEP_M = 2.0
+
+
 def fix(feats, specs):
-    """specs with Japan's wrongly capped one-way pieces at their own width (a new list where one changed)."""
-    import roads as roadsmod
+    """specs with Japan's wrongly capped one-way pieces at their own width, and the pieces across a junction without a
+    median or sidewalks (junction_pieces), a new list where one changed."""
     if feats is None or not len(specs) or not _in_japan(feats):
         return specs
+    return junction_pieces(feats, _fix_widths(feats, specs))
+
+
+def _junction_polys(feats):
+    """PLATEAU's junction areas (sectionType 4) of feats' cell, [(ring (k, 2) m, lo, hi)] in metres from the layer's
+    mean point, or None without converted data."""
+    import japanmods
+    pt = japanmods.plateau_tran()
+    if pt is None:
+        return None
+    lon0, lat0 = (float(v) for v in np.mean(feats.lonlat, axis=0))
+    data = pt._cell(*pt.cell_of(lat0, lon0))
+    if data is None:
+        return None
+    return [(xy, lo, hi) for sect, xy, lo, hi in pt._polys_local(data, lat0, lon0) if sect == 4], (lat0, lon0)
+
+
+def inside_share(line, polys, step=JUNCTION_STEP_M):
+    """The share of polyline line (k, 2) m inside the polygons [(ring, lo, hi)], sampled every step m."""
+    import plateau_tran as pt
+    seg = np.hypot(*np.diff(line, axis=0).T)
+    s = np.concatenate(([0.0], np.cumsum(seg)))
+    if s[-1] <= 0:
+        return 0.0
+    at = np.linspace(0.0, s[-1], max(2, int(s[-1] / step) + 1))
+    pts = np.stack([np.interp(at, s, line[:, 0]), np.interp(at, s, line[:, 1])], 1)
+    n = 0
+    for p in pts:
+        for xy, lo, hi in polys:
+            if lo[0] <= p[0] <= hi[0] and lo[1] <= p[1] <= hi[1] and pt._inside(xy, p):
+                n += 1
+                break
+    return n / len(pts)
+
+
+def junction_pieces(feats, specs):
+    """specs with the car-road pieces mostly inside PLATEAU's junction areas (JUNCTION_SHARE, at most JUNCTION_MAX_M:
+    OpenStreetMap's short pieces across a crossing) without a median or sidewalks (sides ()): Hakata's Chikushi-dori
+    pieces across the Sumiyoshi-dori junction, a divided pair 7.7 m apart, drew a curbed median across the junction's
+    middle (the user, 2026-11-27: "道がふさがれています"); the junction's surface is the approaches' road."""
+    import roads as roadsmod
+    got = _junction_polys(feats)
+    if got is None or not got[0]:
+        return specs
+    polys, (lat0, lon0) = got
+    out = None
+    for i, sp in enumerate(specs):
+        if sp is None or sp.kind not in roadsmod.BUILT or sp.cls in ("footway", "path", "steps", "cycleway"):
+            continue
+        if not (sp.median or roadsmod.has_sidewalks(sp)):
+            continue
+        line = _xy(feats, i, lat0, lon0)
+        if float(np.hypot(*np.diff(line, axis=0).T).sum()) > JUNCTION_MAX_M:
+            continue
+        if inside_share(line, polys) < JUNCTION_SHARE:
+            continue
+        if out is None:
+            out = list(specs)
+        out[i] = sp._replace(median=None, sides=())
+    return specs if out is None else out
+
+
+def _fix_widths(feats, specs):
+    """specs with Japan's wrongly capped one-way pieces at their own width (a new list where one changed)."""
+    import roads as roadsmod
     name = feats.attrs.get("name")
     cand = []
     for i, sp in enumerate(specs):

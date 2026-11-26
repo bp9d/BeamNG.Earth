@@ -30,5 +30,14 @@ class BesideTest(unittest.TestCase):
         self.assertIsNone(jproads.beside(self.NB, across))
 
 
+class JunctionTest(unittest.TestCase):
+    def test_inside_share(self):
+        sq = np.array([[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]])
+        polys = [(sq, sq.min(0), sq.max(0))]
+        self.assertGreater(jproads.inside_share(np.array([[2.0, 10.0], [18.0, 10.0]]), polys), 0.99)   # across it
+        self.assertAlmostEqual(jproads.inside_share(np.array([[-20.0, 10.0], [20.0, 10.0]]), polys), 0.5, delta=0.05)
+        self.assertEqual(jproads.inside_share(np.array([[30.0, 0.0], [60.0, 0.0]]), polys), 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()

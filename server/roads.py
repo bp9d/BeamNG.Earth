@@ -2249,12 +2249,18 @@ def _jp_widths(feats, k, got, specs):
         except Exception as ex:
             log.warning("jproads: %s: %s", type(ex).__name__, ex)
             fixed = got
-        fix = (got, {i: sp.width for i, sp in enumerate(fixed) if sp is not None and got[i] is not None
-                     and sp.width != got[i].width})
+        fix = (got, {i: {f: getattr(sp, f) for f in ("width", "median", "sides")
+                         if getattr(sp, f) != getattr(got[i], f)}
+                     for i, sp in enumerate(fixed) if sp is not None and got[i] is not None and sp is not got[i]})
         memo[k] = fix
-    for i, w in fix[1].items():
-        if specs[i] is not None and specs[i].width < w:
-            specs[i] = specs[i]._replace(width=w)
+    for i, ch in fix[1].items():
+        if specs[i] is None or not ch:
+            continue
+        ch = dict(ch)
+        if "width" in ch and specs[i].width >= ch["width"]:
+            del ch["width"]             # (wider already: _passage_widths)
+        if ch:
+            specs[i] = specs[i]._replace(**ch)
     return specs
 
 
