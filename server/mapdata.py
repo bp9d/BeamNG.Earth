@@ -481,6 +481,9 @@ class MapData:
                 vers[name] = t.version()        # (raises as in _rails / _lanes: the decode's own error)
         switches = [levelways.ON, lanesections.ON, roadsmooth.ON, roadsmooth.G2_ON, roadsmooth.RAIL_ON,
                     roadsmooth.SWITCH_PIN_ON, railtags.LANES_ON]
+        jt = japanmods.plateau_tran()
+        if jt is not None:                      # (with PLATEAU's road areas converted only: every other key as before)
+            switches.append(("plateau_tran", jt.VERSION_KEY, jt.VERSION))
         try:
             return roadlayercache.key(revisit.code_key(), stamp, vers.get("rail_tags", "-"), vers.get("lane_tags", "-"),
                                       switches), vers
@@ -654,6 +657,9 @@ class MapData:
         pl = japanmods.plateau_layer()
         if pl is not None:                      # (PLATEAU's buildings, the japan/ folder: keyed only while present)
             v["plateau"] = pl.VERSION
+        jt = japanmods.plateau_tran()
+        if jt is not None:                      # (PLATEAU's road areas: the lane counts they gave)
+            v["plateau_tran"] = [jt.VERSION_KEY, jt.VERSION]
         return v
 
     def warm_manifests(self):
@@ -1248,6 +1254,9 @@ class MapData:
                     self._lanes(key, layer, f, **({"built": vers["lane_tags"]} if "lane_tags" in vers else {}))
                 if made and layer == "roads":
                     f = levelways.promote(f, frame)         # (a street mapped as a footway over a level crossing: a road)
+                    jt = japanmods.plateau_tran()
+                    if jt is not None:                      # (Japan's lane counts from PLATEAU's road areas: plateau_tran.py)
+                        f = jt.apply(key, f)
                     # (a merged highway's own lane sections as their own pieces, before the bends are rounded:
                     # lanesections.py, from PR #880)
                     ctx = []

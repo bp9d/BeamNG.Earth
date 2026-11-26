@@ -34,6 +34,12 @@ def gsidem():
     return mod if mod is not None and getattr(mod, "ON", False) else None
 
 
+def plateau_tran():
+    """plateau_tran (lane counts from PLATEAU's road areas), or None when absent or without converted data."""
+    mod = _load("plateau_tran")
+    return mod if mod is not None and getattr(mod, "VERSION", 0) > 0 else None
+
+
 def plateau_layer():
     """plateau_layer (PLATEAU's building footprints), or None when absent."""
     return _load("plateau_layer")
