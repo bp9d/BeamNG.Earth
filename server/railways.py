@@ -843,6 +843,26 @@ def wear(feats, i):
     return 0
 
 
+JP_LIFTED_VERSION = 1      # (mapdata.versions()' "jprails" while the japan/ provider is present)
+
+
+def _lifted_in_japan(feats, i):
+    """Is abandoned line i inside Japan (the japan/ provider's gsidem.in_japan)? Japan's abandoned lines have their rails
+    lifted: Fukuoka's trams, gone since 1979, lay rusted across Sumiyoshi-dori by Hakata station (the user,
+    2026-11-27: "博多駅近辺に路面電車は走っていません")."""
+    import japanmods
+    g = japanmods.gsidem()
+    if g is None:
+        return False
+    cx, cy = feats.attrs.get("cx"), feats.attrs.get("cy")
+    if cx is not None and cy is not None and np.isfinite(cx[i]) and np.isfinite(cy[i]):
+        lon, lat = float(cx[i]), float(cy[i])
+    else:
+        ll = np.asarray(feats.parts(i)[0][0], np.float64)
+        lon, lat = float(ll[:, 0].mean()), float(ll[:, 1].mean())
+    return bool(g.in_japan(lat, lon))
+
+
 def drawn(feats, i, bridges=False):
     """(class, wear) of a built railway track, or None. bridges also admits trams:
     only their mapped bridge pieces belong in the 3D mesh; ground trams remain
@@ -853,6 +873,9 @@ def drawn(feats, i, bridges=False):
     w = wear(feats, i)
     if w is None:
         return None
+    osm = feats.attrs.get("osm_railway")
+    if (w == 2 or (osm is not None and str(osm[i]) == "abandoned")) and _lifted_in_japan(feats, i):
+        return None                 # (Japan's abandoned lines: their rails lifted, _lifted_in_japan)
     cls = feats.attrs.get("class")
     c = str(cls[i]) if cls is not None else "standard_gauge"
     osm = feats.attrs.get("osm_railway")

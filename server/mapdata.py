@@ -653,6 +653,8 @@ class MapData:
         if japanmods.gsidem() is not None:      # (Japan's own lamp posts, citylamps.G_JP: keyed only with the provider)
             import citylamps
             v["jplamps"] = citylamps.JP_VERSION
+            import railways
+            v["jprails"] = railways.JP_LIFTED_VERSION   # (Japan's abandoned lines left out: railways._lifted_in_japan)
         return v
 
     def warm_manifests(self):

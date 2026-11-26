@@ -40,6 +40,20 @@ class SignalTest(unittest.TestCase):
         self.assertGreater(min(m.p[i][0] for t in m.tri[b.GREEN] for i in t), 1.0)     # out over the road (+X)
 
 
+class AbandonedRailTest(unittest.TestCase):
+    class Feats:
+        def __init__(self, lon, lat, osm):
+            self.attrs = {"subtype": np.array(["rail"]), "class": np.array(["unknown"]), "osm_railway": [osm],
+                          "cx": np.array([lon]), "cy": np.array([lat])}
+            self.rules = {}
+
+    def test_lifted_in_japan_only(self):
+        import railways
+        self.assertIsNone(railways.drawn(self.Feats(130.4188, 33.5903, "abandoned"), 0))      # (Hakata: Fukuoka's trams)
+        self.assertEqual(railways.drawn(self.Feats(130.4188, 33.5903, "disused"), 0), ("standard_gauge", 1))
+        self.assertEqual(railways.drawn(self.Feats(-0.12, 51.5, "abandoned"), 0), ("standard_gauge", 2))
+
+
 class MonorailTest(unittest.TestCase):
     def _flat(self, xy):
         return np.zeros(len(xy))
