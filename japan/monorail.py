@@ -11,7 +11,8 @@ its underside PIER_H over the ground smoothed along the line) and a pier every P
 The piers stand off the drawn carriageways (the user, 2026-11-27: "支柱が道路の真ん中に立っていたりします"; OSM's
 two tracks by Heiwadori station run 10 m apart, each 2.5 m off a carriageway's middle line): a pier on one slides along
 the line up to PIER_SLIDE m, else stands beside the road with a cross arm out to the beam (PIER_ARMS, the straddle
-lines' offset piers over streets), else is left out (the beam spans on). The pieces sit at fixed arc lengths from each
+lines' offset piers over streets; one longer than LONG_ARM paired with one from the other kerb where it can stand
+there, a gate over a wide street), else is left out (the beam spans on). The pieces sit at fixed arc lengths from each
 line's first point, so every tile and anchor makes the same ones. Monorails outside Japan are left as upstream has them
 (none).
 
@@ -24,7 +25,10 @@ import math
 import numpy as np
 
 G_BEAM, G_PIER = "jp_monorail_beam", "jp_monorail_pier"
-PIER_ARMS = (3.0, 6.0, 9.0)     # build_jp_props.PIER_ARMS: the offset piers' arm lengths (column to beam)
+PIER_ARMS = (3.0, 6.0, 9.0, 12.0, 15.0)     # build_jp_props.PIER_ARMS: the offset piers' arms' lengths (column to beam;
+                                            # 12 / 15: south of Kokura station the drawn street ran 10 m and more
+                                            # either side of both lines, four piers in a row left out)
+LONG_ARM = 9.0                  # a longer arm is paired with one from the other kerb where that stands (a gate)
 G_PIER_ARM = {a: "jp_monorail_pier_a%d" % a for a in PIER_ARMS}
 BEAM_LEN = 10.0                 # build_jp_props.BEAM_LEN
 BEAM_H = 1.6                    # the beam's height (its catalog height)
@@ -151,9 +155,9 @@ def _at(xy, s, at):
 
 
 def _pier(xy, s, total, at, clear):
-    """(group, x, y, yaw) of the pier for arc length at: under the beam, slid along the line, or beside the road on an
-    arm (its yaw from the column toward the beam), PIER_CLEAR off the carriageways, else PIER_CLEAR_MIN; None where
-    none stands."""
+    """[(group, x, y, yaw)] of the pier for arc length at: under the beam, slid along the line, or beside the road on
+    an arm (its yaw from the column toward the beam; a long one with its pair from the other kerb where that stands),
+    PIER_CLEAR off the carriageways, else PIER_CLEAR_MIN; None where none stands."""
     if clear is None:
         return _pier_at(xy, s, total, at, None)
     for margin in (PIER_CLEAR, PIER_CLEAR_MIN):
@@ -176,17 +180,25 @@ def _pier_at(xy, s, total, at, clear):
         p = _at(xy, s, np.array([u]))[0]
         if clear is None or clear(p):
             t = tangent(u)
-            return G_PIER, p, math.degrees(math.atan2(t[1], t[0])) % 360.0
+            return [(G_PIER, p, math.degrees(math.atan2(t[1], t[0])) % 360.0)]
     p = _at(xy, s, np.array([at]))[0]
     t = tangent(at)
     nrm = np.array([-t[1], t[0]])
-    for off in np.arange(2 * PIER_SIDE_STEP, PIER_ARMS[-1] + 1e-9, PIER_SIDE_STEP):
+
+    def arm_at(side, off):
+        v = -side * nrm                             # (column to beam: the shortest arm reaching it, its end past)
+        arm = next(a for a in PIER_ARMS if a >= off - 1e-9)
+        return G_PIER_ARM[arm], p + side * float(off) * nrm, math.degrees(math.atan2(v[1], v[0])) % 360.0
+    offs = np.arange(2 * PIER_SIDE_STEP, PIER_ARMS[-1] + 1e-9, PIER_SIDE_STEP)
+    for off in offs:
         for side in (1.0, -1.0):
-            c = p + side * float(off) * nrm
-            if clear(c):
-                v = -side * nrm                     # (column to beam: the shortest arm reaching it, its end past)
-                arm = next(a for a in PIER_ARMS if a >= off - 1e-9)
-                return G_PIER_ARM[arm], c, math.degrees(math.atan2(v[1], v[0])) % 360.0
+            if clear(p + side * float(off) * nrm):
+                out = [arm_at(side, off)]
+                if off > LONG_ARM + 1e-9:           # (the other kerb's, a gate)
+                    other = next((o for o in offs if clear(p - side * float(o) * nrm)), None)
+                    if other is not None:
+                        out.append(arm_at(-side, other))
+                return out
     return None
 
 
@@ -222,12 +234,9 @@ def line_rows(xy, ground, box, clear=None):
     for (px, py), at in zip(p, piers):
         if not (x0 <= px < x1 and y0 <= py < y1):     # (the nominal spot owns it: one tile whatever the slide)
             continue
-        got = _pier(xy, s, total, float(at), clear)
-        if got is None:
-            continue
-        g, c, yaw = got
-        rows.append([g, round(float(c[0]), 2), round(float(c[1]), 2), round(float(np.interp(at, ss, gs)), 2),
-                     round(yaw, 1), 1.0, PIER_H, 0.0])
+        for g, c, yaw in _pier(xy, s, total, float(at), clear) or ():
+            rows.append([g, round(float(c[0]), 2), round(float(c[1]), 2), round(float(np.interp(at, ss, gs)), 2),
+                         round(yaw, 1), 1.0, PIER_H, 0.0])
     return rows
 
 

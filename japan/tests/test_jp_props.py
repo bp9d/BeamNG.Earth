@@ -197,9 +197,25 @@ class MonorailTest(unittest.TestCase):
 
     def test_no_pier_where_none_stands_clear(self):
         xy = np.array([[0.0, 0.0], [40.0, 0.0]])
-        clear = self._road((-50.0, 0.0), (90.0, 0.0), 12.0)
+        clear = self._road((-50.0, 0.0), (90.0, 0.0), 16.0)
         rows = monorail.line_rows(xy, self._flat, (-1e3, -1e3, 1e3, 1e3), clear)
         self.assertEqual({r[0] for r in rows}, {monorail.G_BEAM})
+
+    def test_gate_over_a_wide_street(self):
+        xy = np.array([[0.0, 0.0], [40.0, 0.0]])
+        clear = self._road((-50.0, 0.0), (90.0, 0.0), 10.0)         # 10 m either side: an arm from each kerb
+        piers = [r for r in monorail.line_rows(xy, self._flat, (-1e3, -1e3, 1e3, 1e3), clear) if r[0] != monorail.G_BEAM]
+        self.assertEqual(sorted(r[0] for r in piers), [monorail.G_PIER_ARM[12.0]] * 2)
+        self.assertEqual(sorted(round(r[2], 2) for r in piers), [-11.0, 11.0])
+        self.assertEqual(sorted(r[4] for r in piers), [90.0, 270.0])
+        self.assertTrue(all(r[1] == 15.0 and clear(np.array(r[1:3])) for r in piers))
+
+    def test_long_arm_alone_where_one_kerb_is_clear(self):
+        xy = np.array([[0.0, 0.0], [40.0, 0.0]])
+        clear = self._road((-50.0, -4.0), (90.0, -4.0), 14.0)       # clear 11 m out on +Y only
+        piers = [r for r in monorail.line_rows(xy, self._flat, (-1e3, -1e3, 1e3, 1e3), clear) if r[0] != monorail.G_BEAM]
+        self.assertEqual([r[0] for r in piers], [monorail.G_PIER_ARM[12.0]])
+        self.assertAlmostEqual(piers[0][2], 11.0)
 
     def test_station_lifted_over_the_street(self):
         mh, at = monorail.station({"height": float("nan"), "roof_shape": "gabled"}, 800.0)

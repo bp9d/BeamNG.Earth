@@ -263,10 +263,12 @@ M.CATALOG = {
   jp_stop = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_signs/bne_jp_stop', 3.0 } },
   jp_monorail_beam = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_beam', 1.6 } },
   jp_monorail_pier = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier', 9.5 } },
-  -- (the offset piers beside the street, their arm 3 / 6 / 9 m out to the beam)
+  -- (the offset piers beside the street, their arm 3 to 15 m out to the beam)
   jp_monorail_pier_a3 = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier_a3', 9.5 } },
   jp_monorail_pier_a6 = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier_a6', 9.5 } },
   jp_monorail_pier_a9 = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier_a9', 9.5 } },
+  jp_monorail_pier_a12 = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier_a12', 9.5 } },
+  jp_monorail_pier_a15 = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier_a15', 9.5 } },
   pole = { { '/levels/automation_test_track/art/shapes/objects/s_powerpole_3wire', 9.2 } },
   -- optional French demo (server poleprofiles.py): original mesh, three LODs, one lean collision hull
   pole_concrete_recessed = { { '/levels/beamng_earth/art/shapes/beamngEarth/regional_poles/bne_pole_concrete_recessed', 8.5 } },
@@ -546,6 +548,7 @@ M.GROUP_MAX_M.creosote = 250       -- (as the other shrubs)
 M.GROUP_MAX_M.jp_signal = 500      -- (as the stock boom)
 M.GROUP_MAX_M.jp_monorail_beam, M.GROUP_MAX_M.jp_monorail_pier = 2500, 1500
 M.GROUP_MAX_M.jp_monorail_pier_a3, M.GROUP_MAX_M.jp_monorail_pier_a6, M.GROUP_MAX_M.jp_monorail_pier_a9 = 1500, 1500, 1500
+M.GROUP_MAX_M.jp_monorail_pier_a12, M.GROUP_MAX_M.jp_monorail_pier_a15 = 1500, 1500
 M.NO_COLLIDE.jp_monorail_beam = true   -- (9.5 m up)
 M.ONE_SPELLING.jp_signal = true
 M.GROUP_MAX_M.jp_stop, M.ONE_SPELLING.jp_stop = 300, true      -- (as the stock stop sign)

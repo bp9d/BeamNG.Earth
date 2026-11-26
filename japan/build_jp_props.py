@@ -14,8 +14,9 @@ Metres, Z up, ground origin.
   navgraph.lua raises where the AI's signals switch (approach flag 2, server navgraph._signals in Japan).
 - bne_jp_monorail_beam: a straddle monorail's track beam, BEAM_LEN m along +X, its underside at the origin.
 - bne_jp_monorail_pier: a concrete column with a cap, PIER_H m to the beam's underside.
-- bne_jp_monorail_pier_a3 / a6 / a9: an offset pier beside the street (japan/monorail.py: where the beam is over a
-  carriageway): the column at the origin, its cross arm along +X out to the beam's axis 3 / 6 / 9 m away.
+- bne_jp_monorail_pier_a3 / a6 / a9 / a12 / a15: an offset pier beside the street (japan/monorail.py: where the beam
+  is over a carriageway): the column at the origin, its cross arm along +X out to the beam's axis 3 to 15 m away (the
+  long ones deeper; monorail.py pairs them from both kerbs where it can, a gate over a wide street).
 """
 import json
 import math
@@ -50,7 +51,8 @@ HEAD_HALF_YZ = (0.17, 0.22)
 BEAM_LEN = 10.0                 # one beam piece (the rows put one every BEAM_LEN m along the line)
 BEAM_HALF = (0.425, 0.80)       # half width, half height (a straddle beam ~0.85 x 1.6 m)
 PIER_H = 9.5                    # ground to the beam's underside
-PIER_ARMS = (3, 6, 9)           # the offset piers' arms (m, column to beam: monorail.PIER_ARMS)
+PIER_ARMS = (3, 6, 9, 12, 15)   # the offset piers' arms (m, column to beam: monorail.PIER_ARMS)
+LONG_ARM = 9                    # longer arms are deeper (a girder over a wide street)
 
 
 def ring(r, z, segs, cx=0.0, cy=0.0):
@@ -143,10 +145,11 @@ def arm_pier(arm):
     def build(detail):
         m = Mesh(12)
         segs = 16 if detail == 0 else 10 if detail == 1 else 6
-        column(m, CONCRETE, 0.0, PIER_H - 1.1, 0.75, 0.7, segs)
-        m.box(CONCRETE, (arm / 2.0, 0.0, PIER_H - 0.55), (arm / 2.0 + 0.9, 0.8, 0.55))     # the cross arm under the beam
+        hd = 0.55 if arm <= LONG_ARM else 0.8                                             # (the arm's half depth)
+        column(m, CONCRETE, 0.0, PIER_H - 2 * hd, 0.75 if arm <= LONG_ARM else 0.9, 0.7, segs)
+        m.box(CONCRETE, (arm / 2.0, 0.0, PIER_H - hd), (arm / 2.0 + 0.9, 0.8, hd))         # the cross arm under the beam
         if detail < 2:                                                                    # (its haunch over the column)
-            m.box(CONCRETE, (0.0, 0.0, PIER_H - 1.5), (0.8, 0.75, 0.4))
+            m.box(CONCRETE, (0.0, 0.0, PIER_H - 2 * hd - 0.4), (0.8 if arm <= LONG_ARM else 0.95, 0.75, 0.4))
         return m
     return build
 
