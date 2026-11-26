@@ -289,6 +289,28 @@ class TestTint(unittest.TestCase):
         self.assertGreater(g[1], g[2] + 30)
         self.assertIs(jpveg.tint(rgb, ref, np.zeros((8, 8), np.float32)), rgb)
 
+    def test_grass_verge(self):
+        lon0, lat0, lon1, lat1 = self.b
+        lat = np.full((2, 3), (lat0 + lat1) / 2)
+        lon = np.array([[lon0 + f * (lon1 - lon0) for f in (0.1, 0.3, 0.8)]] * 2)
+        verge = np.array([[True, False, True], [True, True, False]])
+        out = jpveg.keep_grass_verge(verge, lat, lon)
+        # grass (the west half): no bare verge; the east half keeps it
+        self.assertEqual(out.tolist(), [[False, False, True], [False, False, False]])
+        self.assertEqual(verge.tolist(), [[True, False, True], [True, True, False]])    # (not changed)
+        none = np.zeros((2, 3), bool)
+        self.assertIs(jpveg.keep_grass_verge(none, lat, lon), none)
+
+    def test_tint_flattens_and_brightens(self):
+        rng = np.random.default_rng(1)
+        rgb = np.clip(rng.normal((167, 159, 129), 30, (32, 32, 3)), 0, 255).astype(np.uint8)
+        ref = np.full((4, 4, 3), (49, 81, 44), np.uint8)
+        w = np.ones((32, 32), np.float32)
+        out = jpveg.tint(rgb, ref, w).astype(np.float32)
+        lum = lambda a: a @ np.array([0.299, 0.587, 0.114], np.float32)      # noqa: E731
+        self.assertLess(lum(out).std(), lum(rgb.astype(np.float32)).std())    # an evener carpet
+        self.assertGreater(out[..., 1].mean(), out[..., 0].mean() + 25)
+
     def test_tint_key(self):
         self.assertEqual(jpveg.tint_key()[0], "jpgrass")
         jpveg.VERSION = 0

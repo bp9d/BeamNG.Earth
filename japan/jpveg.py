@@ -69,15 +69,20 @@ PROVENANCE = {
 # the photo tint: Sentinel-2's chroma (YCbCr) mixed into the photo where the grass mask is set
 TINT_ON = os.environ.get("BNE_JP_GRASSTINT", "1") != "0"
 TINT_MIX = 0.9              # share of the way the photo's chroma goes to the (scaled) reference's, at full grass
-TINT_CHROMA = 1.5           # the reference's chroma (distance from grey) times this: tone-mapped Sentinel-2 is dull
-TINT_LUM = 1.0              # the photo's brightness times this at full grass (its own detail stays)
+TINT_CHROMA = 1.8           # the reference's chroma (distance from grey) times this: tone-mapped Sentinel-2 is dull
+TINT_LUM = 1.1              # the photo's brightness times this at full grass (its own detail stays)
+TINT_FLATTEN = 0.35         # share of the photo's brightness detail (above the reference's scale) taken out at full
+                            # grass: a mown pasture is an even carpet, the dry-season photo's tufts and tracks are not
 TINT_BLUR_PX = 1.0          # the reference's blur (its own texels)
 FOREST_KEY = 1              # bump when the forest kinds' use changes: the trees of the cells with forest data are rebuilt
-TINT_KEY = 1                # bump when the formula changes: far textures and block photos made with it are rebuilt
+TINT_KEY = 2                # bump when the formula changes: far textures and block photos made with it are rebuilt
 
 
 def tint_active():
     return TINT_ON and VERSION > 0
+
+
+RULES = 1                   # bump when how the masks are used elsewhere changes (the verges): mapdata.versions() has it
 
 
 def tint_key():
@@ -265,6 +270,21 @@ def forest_groups(group, lat, lon, is_tree, u, g_conifer, g_deciduous):
     return out
 
 
+def keep_grass_verge(verge, lat, lon):
+    """verge (bool per ground sample: surface.paint_roads' bare verge of the roads without sidewalks) without the samples
+    the vegetation map calls grass: there the grass reaches the road's edge (Aso's pastures, as in life), elsewhere the
+    verge stays. lat / lon: the samples' positions (the same shape)."""
+    rr, cc = np.nonzero(verge)
+    if not len(rr):
+        return verge
+    g = grass(np.asarray(lat)[rr, cc], np.asarray(lon)[rr, cc]) > 0
+    if not g.any():
+        return verge
+    out = verge.copy()
+    out[rr[g], cc[g]] = False
+    return out
+
+
 def upsample(grid, px):
     """A (n + 1) x (n + 1) grid of corner values spanning a texture edge to edge, bilinear at the px x px texel centres."""
     n = grid.shape[0] - 1
@@ -289,6 +309,11 @@ def tint(rgb, ref, weight):
     rc = np.asarray(rim.resize((w, h), Image.BILINEAR).convert("YCbCr"), np.float32)
     target = 128.0 + TINT_CHROMA * (rc[..., 1:] - 128.0)
     ycc[..., 1:] += (weight * TINT_MIX)[..., None] * (target - ycc[..., 1:])
+    if TINT_FLATTEN > 0.0:              # (toward the photo's own brightness blurred at the reference's scale)
+        y = Image.fromarray(np.clip(ycc[..., 0], 0, 255).astype(np.uint8), "L")
+        r = max(1.0, w / max(1, ref.shape[1]))
+        ys = np.asarray(y.filter(ImageFilter.GaussianBlur(r)), np.float32)
+        ycc[..., 0] += weight * TINT_FLATTEN * (ys - ycc[..., 0])
     ycc[..., 0] *= 1.0 + weight * (TINT_LUM - 1.0)
     out = np.asarray(Image.fromarray(np.clip(np.rint(ycc), 0, 255).astype(np.uint8), "YCbCr").convert("RGB")).copy()
     out[weight <= 0.0] = rgb[weight <= 0.0]         # (not grass: the exact bytes, whatever the colour round trip did)
