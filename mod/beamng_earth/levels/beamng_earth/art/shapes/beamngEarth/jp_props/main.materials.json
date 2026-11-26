@@ -1,0 +1,143 @@
+{
+  "bne_jp_steel": {
+    "name": "bne_jp_steel",
+    "mapTo": "bne_jp_steel",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "60354261-a61c-5bc1-8ae2-1a08789e6d94",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.62,
+          0.64,
+          0.64,
+          1.0
+        ],
+        "metallicFactor": 0.6,
+        "roughnessFactor": 0.5
+      }
+    ],
+    "doubleSided": false
+  },
+  "bne_jp_sig_housing": {
+    "name": "bne_jp_sig_housing",
+    "mapTo": "bne_jp_sig_housing",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "8034478a-905e-5d80-98d6-88d8d9a4cfa9",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.7,
+          0.71,
+          0.7,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.5
+      }
+    ],
+    "doubleSided": false
+  },
+  "bne_jp_sig_visor": {
+    "name": "bne_jp_sig_visor",
+    "mapTo": "bne_jp_sig_visor",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "b26414a6-d4b7-5681-9273-f6dd8546f29e",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.1,
+          0.1,
+          0.11,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.5
+      }
+    ],
+    "doubleSided": false
+  },
+  "bne_jp_sig_green": {
+    "name": "bne_jp_sig_green",
+    "mapTo": "bne_jp_sig_green",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "61d2f2e3-d561-5e15-a1ec-ddc8b0c00341",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.05,
+          0.3,
+          0.26,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.15
+      }
+    ],
+    "doubleSided": true
+  },
+  "bne_jp_sig_amber": {
+    "name": "bne_jp_sig_amber",
+    "mapTo": "bne_jp_sig_amber",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "624b4567-99d9-50b8-b1b7-8308050dfd4b",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.35,
+          0.22,
+          0.03,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.15
+      }
+    ],
+    "doubleSided": true
+  },
+  "bne_jp_sig_red": {
+    "name": "bne_jp_sig_red",
+    "mapTo": "bne_jp_sig_red",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "e42dee47-7845-54c3-9231-d7d31d99a62e",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.32,
+          0.04,
+          0.03,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.15
+      }
+    ],
+    "doubleSided": true
+  },
+  "bne_jp_concrete": {
+    "name": "bne_jp_concrete",
+    "mapTo": "bne_jp_concrete",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "d0217613-61c2-577e-86d6-2aa7ea6a7538",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.66,
+          0.65,
+          0.62,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.9,
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/regional_poles/concrete_grain.png"
+      }
+    ],
+    "doubleSided": false
+  }
+}

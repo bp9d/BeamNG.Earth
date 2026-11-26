@@ -1883,6 +1883,13 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
             props.extend(railstationprops.rows(frame, _s.md, box, elev, poleprofiles.lamp_country_selector(pole_profile, frame)))
         except Exception as ex:
             log.warning("rail station furniture: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
+        try:
+            import japanmods
+            jm = japanmods.monorail()
+            if jm is not None:          # (Japan's monorail viaducts: japan/monorail.py)
+                props.extend(jm.rows(frame, _s.md, box, elev))
+        except Exception as ex:
+            log.warning("monorail viaduct: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         import industry
         garage_sound = (garage_sound + industry.refinery_sound_rows(frame, tx, ty, _s.md, elev)
                         + industry.power_plant_sound_rows(frame, tx, ty, _s.md, elev))

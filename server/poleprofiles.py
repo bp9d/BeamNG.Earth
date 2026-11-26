@@ -170,6 +170,24 @@ def lamp_country_selector(profile, frame):
     return at
 
 
+G_JP_SIGNAL = "jp_signal"
+
+
+def japan_signals(rows, frame):
+    """rows with the signal booms (furniture.G_SIGNAL / G_SIGNAL_LEFT) inside Japan turned into Japan's signal
+    (japan/build_jp_props.py: the horizontal three-lamp head on an arm, in the left-kerb boom's frame; unlit), with the
+    japan/ provider present; rows themselves otherwise."""
+    jp = _japan_at(frame)
+    if jp is None:
+        return rows
+    out = []
+    for r in rows:
+        if r[0] in ("signal", "signal_left") and jp(float(r[1]), float(r[2]), float(r[3])):
+            r = [G_JP_SIGNAL] + list(r[1:])
+        out.append(r)
+    return out
+
+
 def _japan_at(frame):
     """x, y, z -> inside Japan (the japan/ provider's gsidem.in_japan), or None without the provider."""
     import japanmods

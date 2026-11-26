@@ -829,6 +829,7 @@ COLLISION_BOXES = {
                       (-0.731, -0.189, 5.803, 0.769, 0.162, 9.948))),
 }
 COLLISION_BOXES.update(citylamps.COLLISION_BOXES)
+COLLISION_BOXES["jp_signal"] = (9.4, ((-0.14, -0.14, -0.2, 0.14, 0.14, 6.4),))     # (its pole: the arm is overhead)
 COLLISION_BOXES.update(poleprofiles.COLLISION_BOXES)     # (the regional poles: every group a pole style names)
 COLLISION_BOXES.update(designsigns.BOXES)
 ROAD_PROP_GAP_M = 0.15
@@ -1378,6 +1379,7 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
     # (the tile's own, at their mapped points: not moved off the clearance like a guessed one)
     rows += [list(r) for r in mapped_lamps if _owns(box, r[1], r[2])]
     rows = citylamps.localize(rows, poleprofiles.lamp_country_selector(pole_profile, pole_frame))
+    rows = poleprofiles.japan_signals(rows, pole_frame)      # (Japan's own signals, with the japan/ provider)
     return under_decks(rows + lamp_lenses(rows), list(decks), wires)
 
 

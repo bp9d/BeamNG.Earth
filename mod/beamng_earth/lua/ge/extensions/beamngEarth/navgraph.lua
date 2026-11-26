@@ -601,7 +601,7 @@ local function applySignals(nodes)
     local grid = {}
     for _, h in pairs(heads) do grid[math.floor(h.x / 4) .. ',' .. math.floor(h.y / 4)] = true end
     trees.suppress = function(g, x, y)
-      if g ~= 'signal' and g ~= 'signal_left' then return false end
+      if g ~= 'signal' and g ~= 'signal_left' and g ~= 'jp_signal' then return false end
       local cx, cy = math.floor(x / 4), math.floor(y / 4)
       for dx = -1, 1 do for dy = -1, 1 do if grid[(cx + dx) .. ',' .. (cy + dy)] then return true end end end
       return false
@@ -609,6 +609,7 @@ local function applySignals(nodes)
     local t5 = wall()
     trees.refresh('signal')            -- (only the tiles with signal items: suppress hides nothing else)
     trees.refresh('signal_left')
+    trees.refresh('jp_signal')         -- (Japan's static signals: the switchable stock heads stand there)
     stats.sigTreesMs = wall() - t5
   end)
   stats.signalsMs = wall() - t1

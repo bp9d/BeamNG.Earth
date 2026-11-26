@@ -256,6 +256,11 @@ M.CATALOG = {
   eu_lamp_concrete = { { '/levels/beamng_earth/art/shapes/beamngEarth/city_lamps/bne_lamp_eu_concrete', 9.0 } },
   -- Japan's road lighting post (server citylamps.G_JP; japan/build_jp_lamps.py: ベンド型, a flat LED luminaire)
   jp_lamp_bend = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_lamps/bne_lamp_jp_bend', 9.0 } },
+  -- Japan's signal (server poleprofiles.japan_signals; japan/build_jp_props.py: the horizontal head on an arm, unlit) and
+  -- monorail viaduct (japan/monorail.py: a beam piece every 10 m, a pier every 30 m)
+  jp_signal = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_signal', 9.4 } },
+  jp_monorail_beam = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_beam', 1.6 } },
+  jp_monorail_pier = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier', 9.5 } },
   pole = { { '/levels/automation_test_track/art/shapes/objects/s_powerpole_3wire', 9.2 } },
   -- optional French demo (server poleprofiles.py): original mesh, three LODs, one lean collision hull
   pole_concrete_recessed = { { '/levels/beamng_earth/art/shapes/beamngEarth/regional_poles/bne_pole_concrete_recessed', 8.5 } },
@@ -527,6 +532,10 @@ M.GROUP_MAX_M.barn = 800
 M.GROUP_MAX_M.golfflag = 400
 M.GROUP_MAX_M.vine = 450
 M.GROUP_MAX_M.creosote = 250       -- (as the other shrubs)
+M.GROUP_MAX_M.jp_signal = 500      -- (as the stock boom)
+M.GROUP_MAX_M.jp_monorail_beam, M.GROUP_MAX_M.jp_monorail_pier = 2500, 1500
+M.NO_COLLIDE.jp_monorail_beam = true   -- (9.5 m up)
+M.ONE_SPELLING.jp_signal = true
 M.NO_COLLIDE.creosote = true
 M.CATALOG.straw_s, M.CATALOG.silage_s = M.CATALOG.straw_n, M.CATALOG.silage_n
 for _, g in ipairs({ 'straw_n', 'straw_s', 'silage_n', 'silage_s' }) do M.GROUP_MAX_M[g] = 400; M.ONE_SPELLING[g] = true end
@@ -575,6 +584,7 @@ local MATERIALS = {
   '/levels/beamng_earth/art/shapes/beamngEarth/regional_poles',
   '/levels/beamng_earth/art/shapes/beamngEarth/city_lamps',
   '/levels/beamng_earth/art/shapes/beamngEarth/jp_lamps',     -- Japan's road lighting post
+  '/levels/beamng_earth/art/shapes/beamngEarth/jp_props',     -- Japan's signal, the monorail viaduct
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_furniture',
   '/levels/beamng_earth/art/shapes/beamngEarth/regional_signs',
   ECA .. 'trees/trees_oak', ECA .. 'trees/trees_beech', ECA .. 'trees/trees_aspen', ECA .. 'trees/trees_douglasfir',

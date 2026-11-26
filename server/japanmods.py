@@ -34,6 +34,11 @@ def gsidem():
     return mod if mod is not None and getattr(mod, "ON", False) else None
 
 
+def monorail():
+    """monorail (Japan's monorail viaducts as forest rows), or None without the folder or with gsidem off."""
+    return _load("monorail") if gsidem() is not None else None
+
+
 def plateau_layer():
     """plateau_layer (PLATEAU's building footprints), or None when absent."""
     return _load("plateau_layer")
