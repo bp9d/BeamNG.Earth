@@ -5,6 +5,12 @@
     .venv/Scripts/python.exe japan/plateau_glb.py japan/plateau/40100_kitakyushu-shi_city_2020_citygml_7_op.zip \\
         --near 33.886 130.882 --radius 150 --max 30
 
+    # another place's too, keeping the models already installed (Kokura's); only cities with textures are worth it
+    # (of the zips here, Kitakyushu 2020's: Fukuoka / Kanazawa 2024's and Munakata's have none, plain grey-white
+    # boxes are no better than the procedural buildings' facades)
+    .venv/Scripts/python.exe japan/plateau_glb.py japan/plateau/40100_kitakyushu-shi_city_2020_citygml_7_op.zip \\
+        --near 33.8835 130.8810 --radius 150 --max 30 --add
+
     # what is installed / remove them
     .venv/Scripts/python.exe japan/plateau_glb.py --list
     .venv/Scripts/python.exe japan/plateau_glb.py --clean
@@ -349,15 +355,17 @@ def convert(zip_path, lat, lon, radius_m, max_n, out_dir, max_px=TEX_PX, log=pri
     return entries
 
 
-def update_catalog(out_dir, entries):
-    """local_models.json in out_dir: the player's own entries kept, ours (PREFIX files) replaced by `entries`."""
+def update_catalog(out_dir, entries, add=False):
+    """local_models.json in out_dir: the player's own entries kept, ours (PREFIX files) replaced by `entries` (add:
+    ours kept too, but those `entries` write again)."""
     path = os.path.join(out_dir, "local_models.json")
     try:
         with open(path, encoding="utf-8") as f:
             cur = json.load(f)
     except (OSError, ValueError):
         cur = []
-    keep = [e for e in cur if not str(e.get("file", "")).startswith(PREFIX)]
+    new = {e["file"] for e in entries}
+    keep = [e for e in cur if (add or not str(e.get("file", "")).startswith(PREFIX)) and e.get("file") not in new]
     with open(path, "w", encoding="utf-8") as f:
         json.dump(keep + entries, f, ensure_ascii=False, indent=1)
     return len(keep)
@@ -381,6 +389,7 @@ def main(argv=None):
     ap.add_argument("--max", type=int, default=30, help="buildings at most, nearest first (default 30)")
     ap.add_argument("--tex", type=int, default=TEX_PX, help=f"texture size at most, px (default {TEX_PX})")
     ap.add_argument("--out", default=None, help="the local models folder (default: the game's threedmr_cache)")
+    ap.add_argument("--add", action="store_true", help="keep the PLATEAU models already installed (another place's)")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--clean", action="store_true", help="remove this tool's models (plateau_*) and their entries")
     a = ap.parse_args(argv)
@@ -402,8 +411,8 @@ def main(argv=None):
     if not a.zip or not a.near:
         ap.error("a zip and --near LAT LON are needed")
     entries = convert(a.zip, a.near[0], a.near[1], a.radius, a.max, out, a.tex)
-    kept = update_catalog(out, entries)
-    print(f"{len(entries)} models in {out} (local_models.json: {kept} of yours kept); restart the server, drive there")
+    kept = update_catalog(out, entries, a.add)
+    print(f"{len(entries)} models in {out} (local_models.json: {kept} others kept); restart the server, drive there")
     return 0
 
 
