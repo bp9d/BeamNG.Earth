@@ -19,6 +19,11 @@ width W, their half difference the way's offset from the area's middle. Medians 
 - else the carriageway is W less two sidewalks (none on a street under NO_WALK_W);
 sidewalk = WALK_SHARE x W within WALK_MIN..WALK_MAX, lanes = carriageway / LANE_W rounded, 1..MAX_LANES. Kokura's
 小倉停車場線 (OpenStreetMap: lanes=3 each way) measures W 41.4 m, offset 7-9 m: 3 lanes.
+
+A two-way street the lanes draw narrower than its measured carriageway by more than WIDEN_MIN m also gets a width rule
+(feats.rules["width"], as Overture's: roads.carriageway takes it over the lanes' width) of that carriageway, at most
+lanes x LANE_W + WIDEN_MAX (a plaza's or a forecourt's area is no street): Kokura's back streets are 4-6 m between
+their kerbs, one lane drew 3.0 m (half of the measured two-way streets there drew over 1 m narrower).
 """
 import argparse
 import json
@@ -49,7 +54,9 @@ LANE_W = 3.75                   # (a lane with its share of the edge lines and g
 MAX_LANES = 5
 CLASS_MAX = {"tertiary": 4, "unclassified": 2, "residential": 2, "living_street": 1}  # (a plaza or a wide verge: no more)
 CAR = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street"}
-VERSION_KEY = 2                 # bump when the rule changes (with the data's manifest version: cache keys)
+WIDEN_MIN = 1.0                 # m a two-way street's measured carriageway is over the lanes' width before it is kept
+WIDEN_MAX = 2.5                 # m it may be over lanes x LANE_W at most
+VERSION_KEY = 3                 # bump when the rule changes (with the data's manifest version: cache keys)
 
 
 # ------------------------------------------------------------------------------------------------ cells
@@ -211,15 +218,26 @@ def measure(line, polys):
     return float(np.median(W)), float(np.median(O)), len(W)
 
 
-def lanes_for(width, offset, oneway, cls=None):
-    """The lane count of a way of class cls in a road area `width` m wide, `offset` m off its middle."""
+def carriage_for(width, offset, oneway):
+    """The carriageway (m) of a way in a road area `width` m wide, `offset` m off its middle."""
     walk = 0.0 if width < NO_WALK_W else min(max(WALK_SHARE * width, WALK_MIN), WALK_MAX)
     off = abs(offset)
     if oneway and off > DUAL_OFFSET * width:
-        carriage = 2.0 * min(width / 2.0 - walk - off, off - MEDIAN_MIN / 2.0)
-    else:
-        carriage = width - 2.0 * walk
+        return 2.0 * min(width / 2.0 - walk - off, off - MEDIAN_MIN / 2.0)
+    return width - 2.0 * walk
+
+
+def lanes_for(width, offset, oneway, cls=None):
+    """The lane count of a way of class cls in a road area `width` m wide, `offset` m off its middle."""
+    carriage = carriage_for(width, offset, oneway)
     return int(min(CLASS_MAX.get(cls, MAX_LANES), max(1, round(carriage / LANE_W))))
+
+
+def widen_to(carriage, lanes, drawn):
+    """The width rule (m) of a two-way street of `lanes` drawn `drawn` m wide in a measured carriageway, or None."""
+    if carriage < drawn + WIDEN_MIN:
+        return None
+    return float(min(carriage, lanes * LANE_W + WIDEN_MAX))
 
 
 def apply(key, feats):
@@ -243,6 +261,9 @@ def apply(key, feats):
     kx = 111320.0 * math.cos(math.radians(lat0))
     polys = _polys_local(data, lat0, lon0)
     changed = 0
+    wide = []
+    wt = feats.rules.get("width")
+    has_w = set(np.asarray(wt.feature).tolist()) if wt is not None and len(wt.feature) else set()
     for i in range(n):
         if sub[i] != "road" or cls[i] not in CAR or np.isfinite(lanes[i]) or np.isfinite(osm[i]):
             continue
@@ -258,9 +279,41 @@ def apply(key, feats):
         lanes[i] = osm[i] = lanes_for(got[0], got[1], oneway, str(cls[i]))
         src[i] = "plateau"
         changed += 1
+        if not oneway and i not in has_w:
+            wide.append((i, carriage_for(got[0], got[1], False), int(lanes[i])))
     if changed:
         a["lane_count"], a["osm_lanes"], a["lane_source"] = lanes, osm, src
+    if wide:
+        _widths(feats, wide)
     return feats
+
+
+def _widths(feats, wide):
+    """feats' width rules with the streets of wide [(i, carriage, lanes)] the lanes draw narrower added (widen_to)."""
+    import mapgeom
+    import roads as roadsmod
+    sp = roadsmod.road_specs(feats)
+    add = []
+    for i, carriage, lanes in wide:
+        drawn = sp[i].width if i < len(sp) and sp[i] is not None else None
+        w = widen_to(carriage, lanes, float(drawn)) if drawn is not None and np.isfinite(drawn) else None
+        if w is not None:
+            add.append((i, w))
+    feats.__dict__.pop("_road_specs", None)         # (made above for the drawn widths: made again with the rules)
+    feats.__dict__.pop("_spec_inputs", None)
+    if not add:
+        return
+    t = feats.rules.get("width")
+    fi = np.array([i for i, _ in add], np.int32)
+    val = np.array([w for _, w in add], np.float64)
+    if t is not None and len(t.feature):
+        fi = np.concatenate([np.asarray(t.feature, np.int32), fi])
+        val = np.concatenate([np.asarray(t.value, np.float64), val])
+        st = np.concatenate([np.asarray(t.start, np.float32), np.zeros(len(add), np.float32)])
+        en = np.concatenate([np.asarray(t.end, np.float32), np.ones(len(add), np.float32)])
+    else:
+        st, en = np.zeros(len(add), np.float32), np.ones(len(add), np.float32)
+    feats.rules["width"] = mapgeom.RuleTable(fi, val, st, en)
 
 
 def main(argv=None):

@@ -44,6 +44,12 @@ class LanesTest(unittest.TestCase):
         self.assertEqual(pt.lanes_for(15.0, 0.0, False, "tertiary"), 3)
         self.assertEqual(pt.lanes_for(40.0, 0.5, False, "residential"), 2)     # capped by class
 
+    def test_widen(self):
+        self.assertIsNone(pt.widen_to(3.5, 1, 3.0))                 # (within WIDEN_MIN of the drawn: as drawn)
+        self.assertEqual(pt.widen_to(5.2, 1, 3.0), 5.2)             # (a back street between its kerbs)
+        self.assertEqual(pt.widen_to(30.0, 2, 6.0), 2 * pt.LANE_W + pt.WIDEN_MAX)    # (a plaza: no wider)
+        self.assertAlmostEqual(pt.carriage_for(5.0, 0.0, False), 5.0)                # (no sidewalks under 8 m)
+
     def test_cell(self):
         sys.path.insert(0, str(ROOT / "server"))
         import mapcells
