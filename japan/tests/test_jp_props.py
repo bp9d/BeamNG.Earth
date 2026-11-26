@@ -40,6 +40,25 @@ class SignalTest(unittest.TestCase):
         self.assertGreater(min(m.p[i][0] for t in m.tri[b.GREEN] for i in t), 1.0)     # out over the road (+X)
 
 
+class LitSignalTest(unittest.TestCase):
+    def test_lenses_on_the_switchable_bands(self):
+        import build_jp_props as b
+        m = b.signal_lit(0)
+        tris = m.tri[b.LIT]
+        self.assertEqual(len(m.rgb), len(m.p))
+        step = (b.HEAD_X[1] - b.HEAD_X[0]) / 3
+        centres = [b.HEAD_X[0] + step * (k + 0.5) for k in range(3)]
+        heads = [[], [], []]
+        for t in tris:
+            x = np.mean([m.p[i][0] for i in t])
+            heads[int(np.argmin([abs(x - c) for c in centres]))].extend(m.uv[i][1] for i in t)
+        self.assertTrue(all(heads))
+        green, amber, red = heads                                   # (from the kerb out, as the static head)
+        self.assertTrue(max(green) < 0.332 and 0.332 < min(amber) and max(amber) < 0.66 and min(red) > 0.66)
+        for t in tris:                                              # (toward the drivers, as the static lenses)
+            self.assertLess(m.n[t[0]][1], -0.99)
+
+
 class AbandonedRailTest(unittest.TestCase):
     class Feats:
         def __init__(self, lon, lat, osm):

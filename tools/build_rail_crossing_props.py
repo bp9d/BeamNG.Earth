@@ -226,10 +226,13 @@ def _f(a):
 
 def _geom(gid, m, mats):
     n = len(m.p)
+    rgb = getattr(m, "rgb", None)      # (optional per-vertex colours, (n, 3): a vertColor material's, as the stock signal)
+    rgb = rgb if rgb is not None and len(rgb) == n else None
     blocks = "".join(
         f'<triangles count="{len(m.tri[k])}" material="{k}-mat">'
         f'<input semantic="VERTEX" source="#{gid}-v" offset="0"/>'
         f'<input semantic="NORMAL" source="#{gid}-n" offset="0"/>'
+        + (f'<input semantic="COLOR" source="#{gid}-c" offset="0" set="0"/>' if rgb is not None else '') +
         f'<input semantic="TEXCOORD" source="#{gid}-uv" offset="0" set="0"/>'
         f'<p>{" ".join(str(i) for t in m.tri[k] for i in t)}</p></triangles>\n' for k in mats if m.tri.get(k))
     acc = lambda sid, cnt, names: (f'<technique_common><accessor source="#{sid}-a" count="{cnt}" '
@@ -243,6 +246,8 @@ def _geom(gid, m, mats):
             f'{acc(gid + "-n", n, "XYZ")}</source>\n'
             f'<source id="{gid}-uv"><float_array id="{gid}-uv-a" count="{n * 2}">{_f(m.uv)}</float_array>'
             f'{acc(gid + "-uv", n, "ST")}</source>\n'
+            + (f'<source id="{gid}-c"><float_array id="{gid}-c-a" count="{n * 3}">{_f(rgb)}</float_array>'
+               f'{acc(gid + "-c", n, "RGB")}</source>\n' if rgb is not None else '') +
             f'<vertices id="{gid}-v"><input semantic="POSITION" source="#{gid}-p"/></vertices>\n'
             f'{blocks}</mesh></geometry>\n')
 

@@ -381,6 +381,9 @@ M.SIGNAL_TYPE = 'lightsBasic'
 -- the switchable head (the stock boom, instanced_trafficlight material): one TSStatic per approach where the
 -- road tile's static boom stands (trees.lua's signal group is hidden while these exist)
 M.SIGNAL_SHAPE = '/art/shapes/objects/s_trafficlight_boom_sn.dae'
+-- Japan's (approach flag 2, server navgraph._signals): the horizontal head on its arm, its lenses on the stock
+-- switchable material (japan/build_jp_props.py)
+M.SIGNAL_SHAPE_JP = '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_signal_lit.dae'
 local heads = {}        -- instance name -> {id, x, y}: the heads in the scene (kept across applies)
 local seenHeads = {}
 
@@ -399,7 +402,9 @@ end
 local function makeHead(inst, a)
   if not a[8] or not inst.createSignalObject then return end
   local shape = M.SIGNAL_SHAPE
-  if a[12] == 1 then
+  if a[12] == 2 and FS and FS:fileExists(M.SIGNAL_SHAPE_JP) then
+    shape = M.SIGNAL_SHAPE_JP
+  elseif a[12] == 1 or a[12] == 2 then
     local left = require('beamngEarth/signalshape').ensureLeft()
     if not left then return end
     shape = left .. '.dae'

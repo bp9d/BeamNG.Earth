@@ -1041,6 +1041,8 @@ def _signals(arms, approaches, nodes, left_hand=False, ring=None, lines=(), sign
     Its roundabouts and signalised junctions as everywhere. priorities: the junctions road-class right of way decides
     (furniture.priority_controls) appended as (junction node, its arms), for _priority_way."""
     import furniture
+    import japanmods
+    japan = country == "JP" and japanmods.gsidem() is not None
     out = []
     # furniture's arm tuples (fid, spec, u, point, at its start, length): the same decision as the road tiles' props
     farms = {name: [(x[0], x[1], x[2], x[3], x[4] == 0, x[5] if len(x) > 5 else math.inf) for x in a]
@@ -1110,7 +1112,9 @@ def _signals(arms, approaches, nodes, left_hand=False, ring=None, lines=(), sign
             approach = [nb, round(float(q[0]), 2), round(float(q[1]), 2), round(jz, 2),
                         round(float(inc[0]), 4), round(float(inc[1]), 4), phase] + head
             if left_hand and what == furniture.G_SIGNAL:
-                approach.append(1)       # optional app[12]: the reflected left-kerb signal shape
+                # optional app[12]: 1 the reflected left-kerb signal shape, 2 Japan's (japan/build_jp_props.py's lit
+                # head, with the japan/ provider: its static jp_signal stood there, poleprofiles.japan_signals)
+                approach.append(2 if japan else 1)
             app.append(approach)
         if app:
             out.append({"j": name, "kind": kind, "app": app})

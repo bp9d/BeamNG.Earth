@@ -9,6 +9,9 @@ Metres, Z up, ground origin.
   furniture.signal_spot's rows): the pole at the origin, the arm over the road along +X, the horizontal three-lamp head
   (green, yellow, red from the kerb out: red nearest the road's middle) facing -Y, toward the drivers. Catalog height
   9.4 m like the stock boom, so the rows' heights scale it by 1.
+- bne_jp_signal_lit: the same with its lenses on the stock signal's switchable material (instanced_trafficlight: the
+  traffic signals' controller lights them, its palette's red / amber / green bands by the lenses' UVs, LIT_V): the head
+  navgraph.lua raises where the AI's signals switch (approach flag 2, server navgraph._signals in Japan).
 - bne_jp_monorail_beam: a straddle monorail's track beam, BEAM_LEN m along +X, its underside at the origin.
 - bne_jp_monorail_pier: a concrete column with a cap, PIER_H m to the beam's underside.
 - bne_jp_monorail_pier_a3 / a6 / a9: an offset pier beside the street (japan/monorail.py: where the beam is over a
@@ -33,6 +36,9 @@ STEEL, HOUSING, VISOR, GREEN, AMBER, RED, CONCRETE = ("bne_jp_steel", "bne_jp_si
 COLOURS = {STEEL: (0.62, 0.64, 0.64), HOUSING: (0.70, 0.71, 0.70), VISOR: (0.10, 0.10, 0.11),
            GREEN: (0.05, 0.30, 0.26), AMBER: (0.35, 0.22, 0.03), RED: (0.32, 0.04, 0.03), CONCRETE: (0.66, 0.65, 0.62)}
 
+LIT = "instanced_trafficlight"  # (the stock material, art/shapes/objects: not defined here)
+LIT_V = {"green": 0.166, "amber": 0.496, "red": 0.83}     # its palette's bands: green v < 0.332, amber to 0.66, red over
+LIT_UV_R = (0.15, 0.12)         # the lens disc's half extent in u, v (inside its band)
 SIGNAL_H = 9.4                  # the catalog height (the stock boom's: furniture rows carry 9.4)
 POLE_TOP = 6.4
 ARM_Z = 5.6                     # the arm's axis
@@ -61,7 +67,7 @@ def column(m, mat, z0, z1, r0, r1, segs, cx=0.0, cy=0.0):
     m.face(mat, b)
 
 
-def signal(detail):
+def signal(detail, lit=False):
     m = Mesh(12)
     segs = 12 if detail == 0 else 8 if detail == 1 else 6
     column(m, STEEL, 0.0, POLE_TOP, 0.13, 0.09, segs)
@@ -84,7 +90,15 @@ def signal(detail):
         n = 16 if detail == 0 else 10 if detail == 1 else 6
         pts = [(lx + r * math.cos(2 * math.pi * i / n), -hy - 0.006, HEAD_Z + r * math.sin(2 * math.pi * i / n))
                for i in range(n)]
-        m.face(mat, pts)                                    # (counter-clockwise seen from -Y)
+        if lit:
+            vc = LIT_V[{GREEN: "green", AMBER: "amber", RED: "red"}[mat]]
+            uvs = [(0.5 + LIT_UV_R[0] * math.cos(2 * math.pi * i / n), vc + LIT_UV_R[1] * math.sin(2 * math.pi * i / n))
+                   for i in range(n)]
+            m.face(LIT, pts, uvs)                           # (counter-clockwise seen from -Y)
+            # (the material adds its light: a dark lens under it, as the stock's, an unlit lamp black, not the housing)
+            m.face(VISOR, [(x, y + 0.003, z) for x, y, z in pts])
+        else:
+            m.face(mat, pts)                                # (counter-clockwise seen from -Y)
         if detail < 2:
             m.box(VISOR, (lx, -hy - 0.12, HEAD_Z + r + 0.01), (r + 0.02, 0.12, 0.008))       # the visor's top
             for sx in (-1, 1):
@@ -137,7 +151,13 @@ def arm_pier(arm):
     return build
 
 
-MODELS = {"bne_jp_signal": (signal, signal_collision), "bne_jp_monorail_beam": (beam, beam_collision),
+def signal_lit(detail):
+    m = signal(detail, lit=True)
+    m.rgb = [(1.0, 1.0, 1.0)] * len(m.p)                   # (the material's vertColor / vertColorEmissive: full)
+    return m
+
+
+MODELS = {"bne_jp_signal": (signal, signal_collision), "bne_jp_signal_lit": (signal_lit, signal_collision), "bne_jp_monorail_beam": (beam, beam_collision),
           "bne_jp_monorail_pier": (pier, pier_collision)}
 MODELS.update({"bne_jp_monorail_pier_a%d" % a: (arm_pier(float(a)), pier_collision) for a in PIER_ARMS})
 
