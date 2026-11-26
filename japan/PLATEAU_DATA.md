@@ -103,6 +103,13 @@ BeamNG.Earth の建物は「フットプリント + 属性（高さ・階数・�
 - 変換には `.venv` の numpy と Pillow が要る（無い Python では足元と高さだけ）。テスト: `japan/tests/test_plateau_converter.py`。
 - ゲーム内での見た目は未確認（小倉駅 33.886, 130.882、博多駅）。次は C（段差のあるビルを parts に）か D（ランドマーク）。
 
+**C は実装済み**（2026-11-27、ブランチ `japan/plateau`、データ版 13）: LOD2 の屋根面がすべて平ら（面内の高低差 1 m 以下）で、
+2.5 m 以上違う高さが 2 つ以上ある建物（基壇の上の塔、塔屋）を、屋根面ごとの部分（地面 = 壁の最低点から、その屋根面の高さまで）
+にする（`plateau_converter._parts`、GeoJSON の `parts`）。`plateau_layer.merge_plateau_parts` が `mapdata` で `building_parts`
+層に足し、`buildings.tile_buildings` が上流の building parts と同じ経路で描く。博多の LOD2 3,361 棟のうち 920 棟、金沢 25,379 棟の
+うち 275 棟。博多駅西の 512 m 四方で 185 棟 → 458 個。勾配屋根を含む段差のある建物（博多 617 棟）と、屋根面に穴のある建物は
+今までどおり外形 1 つ。PLATEAU の id はいつも `~` 付きになった（部分が建物を指すため。建物の見た目の乱数は一度変わる）。
+
 D を全建物に使わない理由: 建物はロードタイルごとに 1 メッシュへまとめて描いており（`buildings.Mesh`、TSStatic 1 つ）、
 衝突判定・LOD・遠景（`bldfar` / スカイライン / `bldhz`）・夜景（窓の発光）・決定的生成と全部つながっている。
 個別メッシュに置き換えると、それらを全部作り直すことになる。
