@@ -283,7 +283,7 @@ def material(name, **stage):
 
 def build(out=OUT):
     src = json.loads((ART / "sources.json").read_text(encoding="utf-8"))["330-A"]
-    data = SVG.read_bytes()
+    data = SVG.read_bytes().replace(b"\r\n", b"\n")       # (git autocrlf checkouts: the drawing as LF bytes)
     if hashlib.sha256(data).hexdigest() != src["sha256"]:
         raise ValueError("330-A drawing checksum mismatch")
     text = data.decode("utf-8")
