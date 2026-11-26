@@ -3523,7 +3523,8 @@ class Server:
             props = (props or []) + radar_props
         return roadsmod.write_tile(self.out_dir, self.vfs_dir, aid, tx, ty, chunks, walks if self.sidewalks else None,
                                    mesh, dmesh, bld, props, wires, park, tunnel_mesh=tmesh, fuel=fuel,
-                                   rail_mesh=rmesh, guardrail_rows=guardrail_rows, garage_sound=garage_sound,
+                                   rail_mesh=rmesh, guardrail_rows=guardrailsmod.japan_rows(guardrail_rows, self.country(anchor)),
+                                   garage_sound=garage_sound,
                                    custom_entries=custom_entries, signs=signs, wells=oil_wells, bld_none=bool(self.buildings),
                                    barrier_mesh=barrier_mesh, barrier_chunks=barrier_chunks,
                                    bus_col=blockworker._station_collision(anchor.frame, box, elev, self.mapdata)

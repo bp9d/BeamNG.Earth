@@ -36,6 +36,10 @@ FACE, STEEL, BACK = "bne_jp_stop_face", "bne_jp_sign_steel", "bne_jp_sign_back"
 LETTERS_BLUE = "bne_jp_letters_blue"
 LETTERS_OPACITY = "/levels/beamng_earth/art/shapes/beamngEarth/roadside/sign_letters_o.data.dds"
 SIGN_BLUE = [0.0, 0.06, 0.30, 1.0]     # (linear: about sRGB 0, 70, 150)
+# Japan's white guard rails (the mod's jpguardrail.lua: the stock Italy pieces with this material): the stock rail's
+# normal map on white paint
+GUARDRAIL_WHITE = "bne_jp_guardrail_white"
+GUARDRAIL_NORMAL = "/assets/materials/trim/metal/m_italy_guardrails/t_italy_guardrails_nm.normal.png"
 TEX = 512
 SS = 2                          # supersampling
 HEIGHT = 3.0                    # catalog height (the stock stop sign's: furniture rows carry 3.0)
@@ -307,6 +311,8 @@ def build(out=OUT):
                            roughnessFactor=0.48, metallicFactor=0.0, retroreflectivity=0.8),
             STEEL: material(STEEL, baseColorFactor=[0.62, 0.64, 0.65, 1], metallicFactor=0.6, roughnessFactor=0.45),
             BACK: material(BACK, baseColorFactor=[0.55, 0.57, 0.58, 1], metallicFactor=0.5, roughnessFactor=0.55)}
+    mats[GUARDRAIL_WHITE] = material(GUARDRAIL_WHITE, baseColorFactor=[0.80, 0.81, 0.80, 1], normalMap=GUARDRAIL_NORMAL,
+                                     roughnessFactor=0.45, metallicFactor=0.05, vertColor=True)
     mats[LETTERS_BLUE] = dict(material(LETTERS_BLUE, baseColorFactor=SIGN_BLUE, roughnessFactor=0.65, metallicFactor=0.0,
                                        opacityMap=LETTERS_OPACITY, opacityFactor=1.0),
                               castShadows=False, alphaTest=True, alphaRef=64, translucent=False)

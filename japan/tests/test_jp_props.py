@@ -95,6 +95,23 @@ class SpeedSignTest(unittest.TestCase):
         self.assertEqual(stock["bne_guide_letters_black"]["Stages"][0]["opacityMap"], b.LETTERS_OPACITY)  # (packaged)
 
 
+class WhiteRailTest(unittest.TestCase):
+    def test_japan_names(self):
+        import guardrails as g
+        rows = [[0, 0, 0, 0, 0, 1, 0.9, 0], [3, 0, 0, 0, 0, 1, 0.9, 0]]
+        self.assertEqual(g.groups_for(rows), g.STOCK_GROUPS)
+        self.assertIs(g.japan_rows(rows, "KR"), rows)
+        jp = g.japan_rows(rows, "JP")
+        names = g.groups_for(jp)
+        self.assertEqual(len(names), len(g.STOCK_GROUPS))                    # (the rows' indices unchanged)
+        self.assertEqual(names[:6], ("guardrail_jp", "guardrail_jp_start", "guardrail_jp_end", "guardrail_jp_back",
+                                     "guardrail_jp_back_start", "guardrail_jp_back_end"))
+        self.assertEqual(names[6:], g.STOCK_GROUPS[6:])
+        self.assertEqual(list(jp), rows)
+        import pickle
+        self.assertTrue(pickle.loads(pickle.dumps(jp)).japan)                # (from the block workers)
+
+
 class LitSignalTest(unittest.TestCase):
     def test_lenses_on_the_switchable_bands(self):
         import build_jp_props as b

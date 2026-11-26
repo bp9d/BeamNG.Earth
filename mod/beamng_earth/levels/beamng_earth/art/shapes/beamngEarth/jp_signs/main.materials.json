@@ -67,6 +67,30 @@
       {}
     ]
   },
+  "bne_jp_guardrail_white": {
+    "name": "bne_jp_guardrail_white",
+    "mapTo": "bne_jp_guardrail_white",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "dcf84876-2dc0-5f56-a6fa-a256b4a9c534",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.8,
+          0.81,
+          0.8,
+          1
+        ],
+        "normalMap": "/assets/materials/trim/metal/m_italy_guardrails/t_italy_guardrails_nm.normal.png",
+        "roughnessFactor": 0.45,
+        "metallicFactor": 0.05,
+        "vertColor": true
+      },
+      {},
+      {},
+      {}
+    ]
+  },
   "bne_jp_letters_blue": {
     "name": "bne_jp_letters_blue",
     "mapTo": "bne_jp_letters_blue",

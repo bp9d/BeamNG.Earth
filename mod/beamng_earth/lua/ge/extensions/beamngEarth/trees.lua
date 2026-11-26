@@ -357,6 +357,11 @@ M.CATALOG.guardrail_end = { { '/art/shapes/objects/italy_guardrails_basic_end_cc
 M.CATALOG.guardrail_back = { { '/art/shapes/objects/italy_guardrails_basic', 0.9 } }
 M.CATALOG.guardrail_back_start = { { '/art/shapes/objects/italy_guardrails_basic_end_ccw', 0.9 } }
 M.CATALOG.guardrail_back_end = { { '/art/shapes/objects/italy_guardrails_basic_end_cw', 0.9 } }
+-- Japan's white rails (server guardrails.japan_rows): the same pieces, derived white on first use (jpguardrail.lua)
+for g, stock in pairs(require('beamngEarth/jpguardrail').STOCK) do
+  M.CATALOG[g] = { { '/art/shapes/objects/' .. stock, 0.9 } }
+  M.GROUP_MAX_M[g] = 4000
+end
 -- Collision is enabled only inside M.SOLID_M by the common Forest-item path; farther rails stay render-only.
 M.GROUP_MAX_M.guardrail = 4000
 M.GROUP_MAX_M.guardrail_start = 4000
@@ -828,6 +833,7 @@ local function staticSignal()
   return FS:fileExists(dae)
 end
 local leftSignalReady = nil
+local jpRailReady = {}           -- group -> true / false once its white piece was tried (jpguardrail.lua)
 local function staticLeftSignal()
   local left = require('beamngEarth/signalshape').ensureLeft()
   if not left then return false end
@@ -1020,6 +1026,13 @@ local function shapeOf(t, i)
     local ok, made = pcall(staticLeftSignal)
     leftSignalReady = ok and made or false
     if not leftSignalReady then log('W', 'beamngEarth.trees', 'left signal shape: ' .. tostring(made)) end
+  end
+  if jpRailReady[g] == nil and g:sub(1, 12) == 'guardrail_jp' then
+    local J = require('beamngEarth/jpguardrail')
+    local ok, path = pcall(J.ensure, J.STOCK[g])
+    jpRailReady[g] = (ok and path) and true or false
+    if jpRailReady[g] then M.CATALOG[g][1][1] = path
+    else log('W', 'beamngEarth.trees', 'white rail shape: ' .. tostring(path)) end
   end
   s, sc = M.pick(g, f[b + F_HEIGHT], f[b + F_RANK])
   s = spelled(s, (M.ONE_SPELLING[g] or (g:sub(1, 5) == 'speed')) and 0 or spellingFor(s, t.variant))
