@@ -280,7 +280,53 @@ class Credits:
         anything is known (no anchor, no tile built; built tiles without sources, the polar ice, still send
         one). near_before: the ids near in the
         last message (they stay near within the hysteresis band)."""
-        return _native.credit_message(conn, self.near_m, self.hyst_m, near_before)
+        return _japan_credits(_native.credit_message(conn, self.near_m, self.hyst_m, near_before), conn)
+
+
+JAPAN_NEAR_M = 1500.0       # m: as earthfast's credit_features (its RANGE)
+
+
+def _japan_feature_ids(conn):
+    """The japan/ provider's sources near the player that earthfast's credit_features does not know: the Ministry of
+    the Environment's vegetation map (japan/jpveg.py's grass in a cell's land cover, with the surface on). Cached
+    provenance only, as credit_features."""
+    import mapcells
+    s = conn.s
+    anchor = getattr(s, "anchors", {}).get(conn.active)
+    md = getattr(s, "mapdata", None)
+    if anchor is None or md is None or not hasattr(md, "layer_provenance"):
+        return set()
+    import japanmods
+    jv = japanmods.jpveg()
+    if jv is None or getattr(s, "surface", None) is None:
+        return set()
+    fx, fy = conn.focus
+    lat, lon, _ = anchor.frame.enu_to_geodetic(fx, fy, 0.0)
+    lat, lon = float(lat), float(lon)
+    dlat = JAPAN_NEAR_M / 110540.0
+    dlon = JAPAN_NEAR_M / (111320.0 * max(0.1, math.cos(math.radians(lat))))
+    ids = set()
+    for key in mapcells.cells_for_bbox(lat - dlat, lon - dlon, lat + dlat, lon + dlon):
+        p = md.layer_provenance(key, "landcover")
+        if isinstance(p, dict) and p.get("id") == "esa-worldcover" and jv.has_cell(key):
+            ids.add("land:moe-vegetation")      # (japan/jpveg.py's grass put into this cell's land cover)
+    return ids
+
+
+def _japan_credits(msg, conn):
+    """msg (credit_message's) with _japan_feature_ids among its near sources; msg itself without any."""
+    if not isinstance(msg, dict):
+        return msg
+    try:
+        extra = _japan_feature_ids(conn) - set(msg.get("ids") or ())
+    except Exception as e:          # (as credit_features' own failure: the rest of the credits stand)
+        log.error("credits: Japan's feature sources failed: %s", e)
+        return msg
+    if not extra:
+        return msg
+    near = ordered(list(msg.get("ids") or ()) + sorted(extra))
+    far = [i for i in msg.get("farIds") or () if i not in extra]
+    return dict(msg, ids=near, farIds=far, near=line(near), far=line(far, True))
 
 
 class Tracker:
