@@ -138,6 +138,9 @@ class AbandonedRailTest(unittest.TestCase):
                           "cx": np.array([lon]), "cy": np.array([lat])}
             self.rules = {}
 
+        def __len__(self):          # (railways._drawn_cols reads the layer whole)
+            return 1
+
     def test_lifted_in_japan_only(self):
         import railways
         self.assertIsNone(railways.drawn(self.Feats(130.4188, 33.5903, "abandoned"), 0))      # (Hakata: Fukuoka's trams)
