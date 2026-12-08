@@ -6041,6 +6041,13 @@ TUNNEL_FULL_H = 6.8     # m: roadmesh.TUNNEL_H (a full tube's height: the shorte
 CHAIN_PORTAL_M = 3.0    # m: a tunnel part's end this near its own road's ground part is a portal (_chain_pins) ...
 CHAIN_END_M = 1.0       # ... or this near another ground road's end, or on one running on in line with it
 CHAIN_JOIN_M = 1.5      # m: tunnel parts' ends this near one another are one joint of the network
+# (japan/profile) two map cells' copies of one tunnel piece under different keys (outside BNE_ROADSYS=surface, which
+# merges them: _merged_pool) are one part at its ends: counted twice, each end had two parts at it, a joint inside the
+# hill, no portal. Route 3's northbound Joyama bore met its bridge with no portal, its floor pinned to the hill 2.7 m
+# over the deck and the hill across the mouth (the user's car wrecked on it). Where the carriageways are solved.
+# BNE_TUNNEL_COPY_ONCE=off: as before
+CHAIN_COPY_ONCE = os.environ.get("BNE_TUNNEL_COPY_ONCE", "on") != "off"
+CHAIN_COPY_LEN_M = 1.0  # m two copies' lengths differ at most
 PORTAL_TAIL_N = 9       # a part's last points (DECK_STEP apart: ~32 m) where a road it was carried past ends
 CHAIN_INLINE_COS = 0.87 # (within 30 degrees)
 TUNNEL_LOW_H = 3.6      # m: the lowest tube (floor to vault)
@@ -10265,6 +10272,25 @@ class TunnelProfiles(BridgeProfiles):
         with self.lock:
             return bool(self._drowned.get(pid))
 
+    def _copy_parts(self, ea, eb, ss, at):
+        """(japan/profile, CHAIN_COPY_ONCE) the indices of a chain's parts that are another copy of an earlier one (two
+        cells' copies of one piece under different keys): the same two end nodes, lengths within CHAIN_COPY_LEN_M.
+        Where the carriageways are solved (crossings.on_at at `at`, a node's xy)."""
+        if not ea:
+            return set()
+        import crossings
+        la, lo, _ = self.frame.enu_to_geodetic(np.asarray([at[0]], np.float64), np.asarray([at[1]], np.float64), 0.0)
+        if not crossings.on_at(float(np.asarray(la)[0]), float(np.asarray(lo)[0])):
+            return set()
+        out, seen = set(), []
+        for i, (a, b) in enumerate(zip(ea, eb)):
+            ln = float(ss[i][-1])
+            if any({a, b} == {a2, b2} and abs(ln - l2) < CHAIN_COPY_LEN_M for a2, b2, l2 in seen):
+                out.add(i)
+            else:
+                seen.append((a, b, ln))
+        return out
+
     def _chain_pins(self, comp, pool, ground):
         """{key: (start, end)}: the floor height (this frame's z, NaN at a portal) at each end of the chain comp's parts
         where the tunnel goes on inside the hill: a joint with another part of it, or a closed end
@@ -10299,7 +10325,10 @@ class TunnelProfiles(BridgeProfiles):
             starts.append(starts[-1] + len(xy))
         n = nk.n
         deg = np.zeros(n, np.int64)
-        for a, b in zip(ea, eb):
+        copies = self._copy_parts(ea, eb, ss, ends_xy[ea[0]]) if CHAIN_COPY_ONCE and ea else set()
+        for i, (a, b) in enumerate(zip(ea, eb)):
+            if i in copies:
+                continue
             deg[a] += 1
             deg[b] += 1
         # a portal: a ground road (or the tunnel's own road) goes on from the node; the other single ends are free. A
