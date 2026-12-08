@@ -8116,6 +8116,8 @@ OBS_END_MAX_M = float(os.environ.get("BNE_OBS_END_MAX", "inf"))  # m a measured 
 
 DECK_Z_HOOK = None      # grading sets it (BNE_INTERCHANGE + carriageways): hook(frame, lines) -> [z (k,) or None] per
                         # deck line, in the frame's up metres
+TUNNEL_Z_HOOK = None    # (japan/profile) the same for a tunnel part's floor (grading.CW_TUNNELS): TunnelProfiles._solve
+                        # takes the carriageway's profile for the floor, its sections from the cover over it
 
 
 OBS_UNDER_ON = os.environ.get("BNE_OBS_UNDER", "on") != "off"
@@ -9789,6 +9791,45 @@ def tunnel_sections(s, g, open_cover=None, full_cover=None, min_m=SECTION_MIN_M,
     return _short_piece(s, cover_g, np.asarray(f), np.array(k, np.int64), oc, fc, True)
 
 
+def tunnel_kinds(s, cover, open_cover=None, full_cover=None, min_m=SECTION_MIN_M):
+    """The sections of a tunnel whose floor is given (japan/profile: TUNNEL_Z_HOOK), from the cover over it (m at arc
+    lengths s): tunnel_sections' kinds for that floor (earthfast kinds_of: covered runs of at least min_m, the gaps under
+    min_m between them closed, full where TUNNEL_COVER is reached; then _shallow_full_low). Pure."""
+    s = np.asarray(s, np.float64)
+    cover = np.asarray(cover, np.float64)
+    oc = TUNNEL_OPEN_COVER if open_cover is None else open_cover
+    fc = TUNNEL_COVER if full_cover is None else full_cover
+    n = len(s)
+    kinds = np.zeros(n, np.int64)
+    if n == 0:
+        return kinds
+    step = float(np.median(np.diff(s))) if n > 1 else 1.0
+    min_n = max(1, int(math.ceil(min_m / max(step, 1e-6))))
+    covered = cover >= oc
+    runs, i = [], 0
+    while i < n:
+        if not covered[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < n and covered[j + 1]:
+            j += 1
+        if j + 1 - i >= min_n:
+            runs.append([i, j, 2 if (cover[i:j + 1] >= fc).any() else 1])
+        i = j + 1
+    merged = []
+    for r in runs:
+        if merged and r[0] - merged[-1][1] - 1 < min_n:
+            merged[-1][1] = r[1]
+            merged[-1][2] = max(merged[-1][2], r[2])
+        else:
+            merged.append(r)
+    for a, b, kd in merged:
+        kinds[a:b + 1] = kd
+    floor = np.zeros(n)
+    return _shallow_full_low(s, cover, floor, kinds)[1]
+
+
 def _short_piece(s, gc, f, k, oc, fc, pinned):
     """_shallow_full_low, a pinned piece (a part of a tunnel network: pinned) shorter than the shortest section with
     all of it under the hill covered: a stretch of the tube, not an open road on the hill's top (Tromsø's roundabouts
@@ -10389,6 +10430,23 @@ class TunnelProfiles(BridgeProfiles):
                 got = self._pins[pid] = (float("nan"), float("nan"))
             return got
 
+    def _hook_floor(self, xy, k):
+        """TUNNEL_Z_HOOK's floor of the part k (line xy in this frame), or None (no hook, not a carriageway's, or not
+        finite along it)."""
+        hook = TUNNEL_Z_HOOK
+        if hook is None:
+            return None
+        try:
+            got = hook(self.frame, [xy], [k[0] if isinstance(k, tuple) else str(k).split("#")[0]])
+        except Exception as ex:
+            log.debug("tunnel floor from the carriageways: %s: %s", type(ex).__name__, ex)
+            return None
+        z = got[0] if got else None
+        if z is None:
+            return None
+        z = np.asarray(z, np.float64)
+        return z if len(z) == len(xy) and np.isfinite(z).all() else None
+
     def _ends_ground(self, xy):
         if self.ends is None:
             return self._ground(xy)
@@ -10503,6 +10561,11 @@ class TunnelProfiles(BridgeProfiles):
                 floor, kinds = tunnel_sections(s, g, cover_g=gc, sides=sides, flags=fl,
                                                portals=(not pinned[0], not pinned[1]),
                                                net_buried=self._part_id(k) in self.__dict__.get("_net_buried", ()))
+                hz = self._hook_floor(xy, k)
+                if hz is not None:      # (japan/profile: the carriageway's profile, its sections from the cover)
+                    floor = hz
+                    kinds = tunnel_kinds(s, (g if gc is None else gc) - floor)
+                    fl = {}
                 if not fl.get("buried"):
                     kinds = portal_cover(kinds, (g if gc is None else gc) - floor, pool[k][0], s)
                 kinds = self._cover_roads(xy, s, kinds, ground, (g if gc is None else gc) - floor)
