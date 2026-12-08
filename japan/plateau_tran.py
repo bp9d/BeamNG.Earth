@@ -57,7 +57,8 @@ CLASS_MAX = {"tertiary": 4, "unclassified": 2, "residential": 2, "living_street"
 CAR = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street"}
 WIDEN_MIN = 1.0                 # m a two-way street's measured carriageway is over the lanes' width before it is kept
 WIDEN_MAX = 2.5                 # m it may be over lanes x LANE_W at most
-VERSION_KEY = 7                 # bump when the rule changes (with the data's manifest version: cache keys)
+VERSION_KEY = 8                 # bump when the rule changes (with the data's manifest version: cache keys); 8: the
+                                # level ranges road_specs made in _widths no longer kept (the cells' facts made again)
 
 
 # ------------------------------------------------------------------------------------------------ cells
