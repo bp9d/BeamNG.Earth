@@ -655,6 +655,13 @@ CW_TUNNELS = os.environ.get("BNE_CW_TUNNELS", "on") != "off"
 CW_TUNNEL_CLEAR_M = 7.0  # m a road crossing over a carriageway's tunnel is held over its floor at least (tube and rock)
 CW_TUNNEL_TRUST_M = 12.0  # m from a portal over which the ground's weight rises from 0 (a deck's end: TRUST_M; a portal's
                          # approach lies in its cutting, the bare-earth DTM's: held looser, it floated metres over it)
+# (japan/profile) a carriageway's link ranks just under its road in the ground blend (road_rank's rule: a Spec's cls has
+# no "_link", so grade_rank gave a slip road its trunk's rank, and where the two run side by side at different heights
+# their grounds were blended: Joyama's link dropping to its tunnel 9 m beside Route 3 dented the road 0.3 m at its
+# portal). Where the carriageways are solved (_apply_carriageways). BNE_CW_LINK_RANK=off: as before
+CW_LINK_RANK = os.environ.get("BNE_CW_LINK_RANK", "on") != "off"
+CW_RANK_HEIGHT_FADE_M = 5.0  # m (with CW_LINK_RANK, where the carriageways are solved) RANK_HEIGHT_FADE_M's ease fades
+                            # out over: 8 m pulled the link 7.3 m under Route 3 0.4 m up toward it at its portal
 CW_TUNNEL_ANCHOR_M = 150.0  # m out of a portal its road's first ground (TRUST_M / 2 or more off a deck's end too) is looked for
 CW_MAX_M = 8000.0       # m: a carriageway chain is cut here (a branch point or a loose end comes long before)
 CW_HEADROOM_M = roadsmod.MIN_BRIDGE_HEADROOM_M + roadsmod.BRIDGE_HEADROOM_MARGIN_M   # m of headroom the carriageways
@@ -5209,6 +5216,8 @@ class _Planner:
             np_ = Plan(p.xy, z, p.half, p.abut, p.cut, p.road_half)
             np_.rid, np_.max_wall, np_.bank = p.rid, p.max_wall, getattr(p, "bank", None)
             np_.rank = getattr(p, "rank", GRADE_RANK_NONE)
+            if CW_LINK_RANK and _is_link(sp) and np_.rank > GRADE_RANK_NONE + 1:
+                np_.rank -= 1           # (japan/profile: a link just under its class, road_rank's rule)
             np_.steep = getattr(p, "steep", False)
             plans[n] = (fid, np_)
 
@@ -7784,7 +7793,14 @@ class _Planner:
         plans = [got[k] for k in sorted(got)]
         # (the pieces of one road a cell edge cut apart meet at one height too, WELD_ON; a side road starts at the
         # main's painted edge, not in its middle, TRIM_SIDE_MOUTHS_ON)
-        out = (plans, merge_plan_set(plans))
+        pack = merge_plan_set(plans)
+        if CW_LINK_RANK and keys and _cw_any():
+            # (japan/profile: where the carriageways are solved, a side road far above or below is not eased onto the
+            # road beside it: CW_RANK_HEIGHT_FADE_M; by the first cell's middle, every caller of these keys the same)
+            lo0, la0, lo1, la1 = (float(v) for v in sorted(keys, key=str)[0].bounds())
+            if CW_ON or _xs.on_at((la0 + la1) / 2, (lo0 + lo1) / 2):
+                pack.rank_height_fade = CW_RANK_HEIGHT_FADE_M
+        out = (plans, pack)
         with self.lock:
             stages = self.__dict__.get("_road_stages", {})
             # (not while a cell's fetch failed: it is asked again; the roads' plans alone: a cell's road stage is its
@@ -9310,7 +9326,8 @@ def _grade_points_today(px, py, base, pack, lift, out, box=None):
             float(STEEP_T_MIN), float(BLEND_R), float(BUCKET), float(WALL_CUT_M), float(WALL_T_M), float(WALL_FLAT_M),
             float(WALL_AHEAD_M), bool(SEP_ON), float(SEP_FROM_M), float(SEP_FULL_M), float(CORE_FADE_M),
             float(SIDE_FADE_M), float(SHARP_STEP_M), float(YIELD_RAMP_M), float(RANK_SIDE_FADE_M),
-            float(RANK_HEIGHT_FADE_M), float(ABUT_UNDER_GRADE), np.ascontiguousarray(pack.abd, f64), keep,
+            float(getattr(pack, "rank_height_fade", RANK_HEIGHT_FADE_M)), float(ABUT_UNDER_GRADE),
+            np.ascontiguousarray(pack.abd, f64), keep,
             float(GRADE_BIN_M), getattr(pack, "width_delta", None))
     # every segment of the plans near the points: ends, end heights, reach (core half width + T_MAX)
     got = pack.near(x0, y0, x1, y1)
@@ -9331,7 +9348,7 @@ def _grade_points_today(px, py, base, pack, lift, out, box=None):
                                  float(WALL_CUT_M), float(WALL_T_M), float(WALL_FLAT_M), float(WALL_AHEAD_M),
                                  bool(SEP_ON), float(SEP_FROM_M), float(SEP_FULL_M), float(CORE_FADE_M),
                                  float(SIDE_FADE_M), float(SHARP_STEP_M), float(YIELD_RAMP_M), float(RANK_SIDE_FADE_M),
-                                 float(RANK_HEIGHT_FADE_M), float(ABUT_UNDER_GRADE),
+                                 float(getattr(pack, "rank_height_fade", RANK_HEIGHT_FADE_M)), float(ABUT_UNDER_GRADE),
                                  np.ascontiguousarray(ABD, f64), delta)
 
 

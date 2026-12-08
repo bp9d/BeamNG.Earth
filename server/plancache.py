@@ -164,7 +164,7 @@ def plans_format():
         rs += ".rsm"
     return f"{PLANS_FORMAT}.{roads.FACTS_FORMAT}" + profile + (".gg1" if grading.GUARD_ON else "") + ds \
         + (".bv3" if grading.BATTER_ON else "") + rs \
-        + (".cwt1" if grading.CW_TUNNELS and grading._cw_any() else "")    # (japan/profile: tunnels in the chains)
+        + (".cwt2" if grading.CW_TUNNELS and grading._cw_any() else "")    # (japan/profile: tunnels in the chains; 2: link ranks)
 
 
 FRAMES = "r10"          # the plans' frames: their planning regions' (geotiles.PLAN_Z), not an anchor's
