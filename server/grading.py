@@ -663,6 +663,16 @@ CW_LINK_RANK = os.environ.get("BNE_CW_LINK_RANK", "on") != "off"
 CW_RANK_HEIGHT_FADE_M = 5.0  # m (with CW_LINK_RANK, where the carriageways are solved) RANK_HEIGHT_FADE_M's ease fades
                             # out over: 8 m pulled the link 7.3 m under Route 3 0.4 m up toward it at its portal
 CW_TUNNEL_ANCHOR_M = 150.0  # m out of a portal its road's first ground (TRUST_M / 2 or more off a deck's end too) is looked for
+# (japan/profile) a deck that runs on into a portal (the bridge ends at the mouth): nothing graded the ground under it,
+# and where the hill rises toward the portal it stood through the deck, a wall across the road in front of the mouth
+# (Route 3's southbound Joyama portal, 33.8340 N 130.6075 E: 2.4 m over the deck 8-20 m out). The ground there, from
+# the portal outwards along the deck while it stands near or over the floor's line, is graded to that line
+# (_Planner._mouth_outs; where the carriageways are solved). BNE_CW_MOUTH_OUT=off: as before
+CW_MOUTH_OUT = os.environ.get("BNE_CW_MOUTH_OUT", "on") != "off"
+CW_MOUTH_OUT_MAX_M = 40.0   # m out of a portal along the deck at most
+CW_MOUTH_OUT_STEP_M = 2.0   # m between the samples
+CW_MOUTH_OUT_UNDER_M = 0.5  # m the ground falls under the floor's line where the run stops (the deck's span begins)
+CW_MOUTH_OUT_OVER_M = 0.3   # m some sample's ground stands over the line at least (else nothing to cut)
 CW_MAX_M = 8000.0       # m: a carriageway chain is cut here (a branch point or a loose end comes long before)
 CW_HEADROOM_M = roadsmod.MIN_BRIDGE_HEADROOM_M + roadsmod.BRIDGE_HEADROOM_MARGIN_M   # m of headroom the carriageways
                         # keep over one another, the roads and the tracks under them (+ the deck's depth): the decks' own
@@ -2797,6 +2807,8 @@ class _Planner:
             if roadsmod.UNDERWATER_BOX:
                 plans = self._approach_plans(plans, self._approach_profiles(key))
             plans.extend(self._mouth_plans(secs, portals))
+            if CW_MOUTH_OUT:
+                plans.extend(self._mouth_outs(secs, portals))
             covers = [(xy, spec.width / 2 + TUNNEL_KEEP_M) for _f, spec, xy, _z, k in _twin_trimmed(secs) if k]
             opens = [(xy, spec) for _f, spec, xy, _z, k in secs if k == 0]
         # (the plans' roads as the road stage made them, or not: a tunnel's portals are graded by the stage alone,
@@ -7685,6 +7697,83 @@ class _Planner:
                     mp.rank = GRADE_RANK_NONE    # (no grade rank: PR #1050's rank rule pulled the road over a
                     # portal 1.3-1.9 m down to the floor beside the covered zone, a 2.3 m step: Norway #1137)
                     out.append((fid + TUNNEL_TAG + ("m0" if at_start else "m1"), mp))
+        return out
+
+    def _mouth_outs(self, secs, portals=None):
+        """(fid, Plan) of the ground under a deck that runs on into a covered section's portal (CW_MOUTH_OUT): out of
+        the portal along the floor's line (its last MOUTH_PLAN_M, straight on at its grade), while each sample lies on
+        a deck that holds the portal and its ground stands no more than CW_MOUTH_OUT_UNDER_M under the line; made where
+        some of it stands CW_MOUTH_OUT_OVER_M over the line, and where the carriageways are solved (crossings.on_at).
+        No grade rank (as _mouth_plans)."""
+        out = []
+        if self.elev is None:
+            return out
+        for n, (fid, spec, xy, z, kind) in enumerate(secs):
+            if not kind or len(xy) < 2:
+                continue
+            xy = np.asarray(xy, np.float64)[:, :2]
+            z = np.asarray(z, np.float64)
+            same = lambda m: 0 <= m < len(secs) and secs[m][0] == fid     # noqa: E731
+            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+            if s[-1] < 1.0:
+                continue
+            hw = spec.width / 2 + shoulder(spec)
+            for at_start in (True, False):
+                end = xy[0 if at_start else -1]
+                if portals is not None and portals.get((fid, tuple(np.round(end, 3)))) is False:
+                    continue
+                nb = n - 1 if at_start else n + 1
+                if same(nb) and secs[nb][4] != 0:
+                    continue
+                d = min(MOUTH_PLAN_M, float(s[-1]))
+                at = d if at_start else float(s[-1]) - d
+                pin = np.array([np.interp(at, s, xy[:, 0]), np.interp(at, s, xy[:, 1])])
+                zin = float(np.interp(at, s, z))
+                zend = float(z[0 if at_start else -1])
+                u = end - pin
+                lu = float(dnp.hypot(u[0], u[1]))
+                if lu < 0.5:
+                    continue
+                u = u / lu
+                grade = (zend - zin) / lu
+                ss = np.arange(CW_MOUTH_OUT_STEP_M, CW_MOUTH_OUT_MAX_M + 1e-6, CW_MOUTH_OUT_STEP_M)
+                pts = end[None, :] + ss[:, None] * u[None, :]
+                zl = zend + grade * ss
+                allp = np.r_[end[None, :], pts]
+                la, lo, _ = self.frame.enu_to_geodetic(allp[:, 0], allp[:, 1], 0.0)
+                la, lo = np.asarray(la, np.float64), np.asarray(lo, np.float64)
+                if not _xs.on_at(la[0], lo[0]):
+                    continue
+                try:
+                    decks, _short = self._decks_in(self._cells_round(la, lo, 0.0))
+                except Exception as e:
+                    if type(e).__name__ == "Abandoned":
+                        raise
+                    continue
+                held = [(np.asarray(ln, np.float64)[:, :2], float(h)) for ln, h in decks.values()
+                        if len(ln) >= 2 and _seg_dist(np.asarray(ln, np.float64)[:, :2], end) <= float(h) + 1.0]
+                if not held:
+                    continue
+                on = np.zeros(len(pts), bool)
+                for ln, h in held:
+                    on |= np.array([_seg_dist(ln, q) <= h + 0.5 for q in pts])
+                g = np.asarray(self.elev(la[1:], lo[1:]), np.float64).ravel()
+                k = 0
+                while k < len(pts) and on[k] and np.isfinite(g[k]) and g[k] >= zl[k] - CW_MOUTH_OUT_UNDER_M:
+                    k += 1
+                if k == 0 or not np.any(g[:k] > zl[:k] + CW_MOUTH_OUT_OVER_M):
+                    continue
+                # (the plan's end grades a half width on past it: it stops that much short of the run's, or it filled
+                # the slope down to the road under the deck, Joyama's underpass, 7 m)
+                k = int(np.searchsorted(ss, ss[k - 1] - hw, side="right"))
+                if k == 0:
+                    pts, zl, k = (end + min(1.0, lu) * u)[None, :], np.array([zend + grade * min(1.0, lu)]), 1
+                pxy, pz = np.r_[end[None, :], pts[:k]], np.r_[zend, zl[:k]]
+                if at_start:
+                    pxy, pz = pxy[::-1], pz[::-1]
+                mp = Plan(pxy, pz, hw)
+                mp.rank = GRADE_RANK_NONE
+                out.append((fid + TUNNEL_TAG + ("o0" if at_start else "o1"), mp))
         return out
 
     def _open_tunnels(self, feats):
