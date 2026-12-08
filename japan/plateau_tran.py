@@ -347,7 +347,14 @@ def _widths(feats, wide, lanes, unmeasured=(), has_w=frozenset()):
     join, along chains of them (the junction's 5 m pieces round an 8 m median were concrete blocks in its middle)."""
     import mapgeom
     import roads as roadsmod
+    before = set(feats.__dict__)
     sp = roadsmod.road_specs(feats)
+    # (everything road_specs left on feats dropped again: made here, before mapdata hooks the cell up to its
+    # neighbours, its level ranges had none of the grade separations the cells round it found for its roads, and were
+    # kept. Route 3's northbound bridge over the underpass at Joyama (33.8342 N 130.6072 E) was a road on the ground,
+    # the underpass's cut across it: "the road is cut off", the user 2026-12-09)
+    for k in set(feats.__dict__) - before:
+        feats.__dict__.pop(k, None)
     add = {}
     for i, W, off in wide:
         s_ = sp[i] if i < len(sp) else None
