@@ -670,6 +670,11 @@ CW_TUNNEL_ANCHOR_M = 150.0  # m out of a portal its road's first ground (TRUST_M
 # graded under that line (_Planner._mouth_outs; where the carriageways are solved). BNE_CW_MOUTH_OUT=off: as before
 CW_MOUTH_OUT = os.environ.get("BNE_CW_MOUTH_OUT", "on") != "off"
 CW_MOUTH_OUT_MAX_M = 40.0   # m out of a portal along the deck at most
+# (japan/profile) a carriageway family road's portal ground (_mouth_plans: no grade rank, it gave way to nothing) takes
+# its road's rank where the carriageways are solved: Joyama's link portal 10 m beside Route 3 graded the road's edge
+# down to its floor, 3-5 m out of its centre 1.2-7 m low ("still dented", the user 2026-12-09). BNE_CW_MOUTH_RANK=off:
+# as before
+CW_MOUTH_RANK = os.environ.get("BNE_CW_MOUTH_RANK", "on") != "off"
 CW_MOUTH_OUT_STEP_M = 2.0   # m between the samples
 CW_MOUTH_OUT_UNDER_M = 0.5  # m the ground falls under the floor's line where the run stops (the deck's span begins)
 CW_MOUTH_OUT_OVER_M = 0.3   # m some sample's ground stands over the line at least (else the half width alone)
@@ -2809,7 +2814,10 @@ class _Planner:
                     plans.append((fid + TUNNEL_TAG, p))
             if roadsmod.UNDERWATER_BOX:
                 plans = self._approach_plans(plans, self._approach_profiles(key))
-            plans.extend(self._mouth_plans(secs, portals))
+            mouths = self._mouth_plans(secs, portals)
+            if CW_MOUTH_RANK:
+                self._mouth_ranks(mouths, secs)
+            plans.extend(mouths)
             if CW_MOUTH_OUT:
                 plans.extend(self._mouth_outs(secs, portals))
             covers = [(xy, spec.width / 2 + TUNNEL_KEEP_M) for _f, spec, xy, _z, k in _twin_trimmed(secs) if k]
@@ -7701,6 +7709,21 @@ class _Planner:
                     # portal 1.3-1.9 m down to the floor beside the covered zone, a 2.3 m step: Norway #1137)
                     out.append((fid + TUNNEL_TAG + ("m0" if at_start else "m1"), mp))
         return out
+
+    def _mouth_ranks(self, mouths, secs):
+        """(CW_MOUTH_RANK) mouths' plans (_mouth_plans) of a carriageway's family road given its road's grade rank (a
+        link's one under its class: CW_LINK_RANK), in place, where the carriageways are solved."""
+        specs = {str(f): sp for f, sp, _xy, _z, _k in secs}
+        for fid, p in mouths:
+            sp = specs.get(str(fid).split(TUNNEL_TAG)[0])
+            if sp is None or _cw.family(getattr(sp, "cls", None) + ("_link" if _is_link(sp) else "")) is None:
+                continue
+            xy = np.asarray(p.xy, np.float64)
+            la, lo, _ = self.frame.enu_to_geodetic(xy[:1, 0], xy[:1, 1], 0.0)
+            if not _xs.on_at(float(np.asarray(la)[0]), float(np.asarray(lo)[0])):
+                continue
+            r = grade_rank(sp)
+            p.rank = r - 1 if CW_LINK_RANK and _is_link(sp) and r > GRADE_RANK_NONE + 1 else r
 
     def _mouth_outs(self, secs, portals=None):
         """(fid, Plan) of the ground under a deck that runs on into a covered section's portal (CW_MOUTH_OUT): out of
