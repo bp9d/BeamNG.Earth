@@ -666,13 +666,16 @@ CW_TUNNEL_ANCHOR_M = 150.0  # m out of a portal its road's first ground (TRUST_M
 # (japan/profile) a deck that runs on into a portal (the bridge ends at the mouth): nothing graded the ground under it,
 # and where the hill rises toward the portal it stood through the deck, a wall across the road in front of the mouth
 # (Route 3's southbound Joyama portal, 33.8340 N 130.6075 E: 2.4 m over the deck 8-20 m out). The ground there, from
-# the portal outwards along the deck while it stands near or over the floor's line, is graded to that line
-# (_Planner._mouth_outs; where the carriageways are solved). BNE_CW_MOUTH_OUT=off: as before
+# the portal outwards along the deck while it stands near or over the floor's line, and a half width out at least, is
+# graded under that line (_Planner._mouth_outs; where the carriageways are solved). BNE_CW_MOUTH_OUT=off: as before
 CW_MOUTH_OUT = os.environ.get("BNE_CW_MOUTH_OUT", "on") != "off"
 CW_MOUTH_OUT_MAX_M = 40.0   # m out of a portal along the deck at most
 CW_MOUTH_OUT_STEP_M = 2.0   # m between the samples
 CW_MOUTH_OUT_UNDER_M = 0.5  # m the ground falls under the floor's line where the run stops (the deck's span begins)
-CW_MOUTH_OUT_OVER_M = 0.3   # m some sample's ground stands over the line at least (else nothing to cut)
+CW_MOUTH_OUT_OVER_M = 0.3   # m some sample's ground stands over the line at least (else the half width alone)
+CW_MOUTH_OUT_DROP_M = 0.8   # m the ground is graded under the line past the portal: inside the deck's slab (DECK_MIN_DEPTH);
+                            # at the line it stood flush with the deck, grass and rock through the road at both ends of
+                            # Joyama's middle bridge (the user's car wrecked on one)
 CW_MAX_M = 8000.0       # m: a carriageway chain is cut here (a branch point or a loose end comes long before)
 CW_HEADROOM_M = roadsmod.MIN_BRIDGE_HEADROOM_M + roadsmod.BRIDGE_HEADROOM_MARGIN_M   # m of headroom the carriageways
                         # keep over one another, the roads and the tracks under them (+ the deck's depth): the decks' own
@@ -7702,9 +7705,10 @@ class _Planner:
     def _mouth_outs(self, secs, portals=None):
         """(fid, Plan) of the ground under a deck that runs on into a covered section's portal (CW_MOUTH_OUT): out of
         the portal along the floor's line (its last MOUTH_PLAN_M, straight on at its grade), while each sample lies on
-        a deck that holds the portal and its ground stands no more than CW_MOUTH_OUT_UNDER_M under the line; made where
-        some of it stands CW_MOUTH_OUT_OVER_M over the line, and where the carriageways are solved (crossings.on_at).
-        No grade rank (as _mouth_plans)."""
+        a deck that holds the portal and its ground stands no more than CW_MOUTH_OUT_UNDER_M under the line (where some
+        of it stands CW_MOUTH_OUT_OVER_M over the line: else none), a half width short of that run's end, and over a
+        half width on the deck at least; CW_MOUTH_OUT_DROP_M under the line past the portal. Where the carriageways are
+        solved (crossings.on_at). No grade rank (as _mouth_plans)."""
         out = []
         if self.elev is None:
             return out
@@ -7761,14 +7765,19 @@ class _Planner:
                 k = 0
                 while k < len(pts) and on[k] and np.isfinite(g[k]) and g[k] >= zl[k] - CW_MOUTH_OUT_UNDER_M:
                     k += 1
-                if k == 0 or not np.any(g[:k] > zl[:k] + CW_MOUTH_OUT_OVER_M):
-                    continue
                 # (the plan's end grades a half width on past it: it stops that much short of the run's, or it filled
                 # the slope down to the road under the deck, Joyama's underpass, 7 m)
-                k = int(np.searchsorted(ss, ss[k - 1] - hw, side="right"))
+                over = k > 0 and bool(np.any(g[:k] > zl[:k] + CW_MOUTH_OUT_OVER_M))
+                k = int(np.searchsorted(ss, ss[k - 1] - hw, side="right")) if over else 0
+                # (... but over the mouth plan's own reach out of the portal at least, the deck's half width: that
+                # plan's end held the ground flush with the deck there, grass and rock through the road at both ends
+                # of Joyama's middle bridge, the valley under it. Lowered, not filled: it stood at the floor already)
+                cap = int(np.searchsorted(ss, hw, side="right"))
+                cap = int(np.argmin(on)) if not on[:cap].all() else cap
+                k = max(k, cap)
                 if k == 0:
-                    pts, zl, k = (end + min(1.0, lu) * u)[None, :], np.array([zend + grade * min(1.0, lu)]), 1
-                pxy, pz = np.r_[end[None, :], pts[:k]], np.r_[zend, zl[:k]]
+                    continue
+                pxy, pz = np.r_[end[None, :], pts[:k]], np.r_[zend, zl[:k] - CW_MOUTH_OUT_DROP_M]
                 if at_start:
                     pxy, pz = pxy[::-1], pz[::-1]
                 mp = Plan(pxy, pz, hw)

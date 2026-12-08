@@ -96,16 +96,27 @@ class MouthOutsTest(unittest.TestCase):
         self.assertEqual([f for f, _p in got], ["f" + grading.TUNNEL_TAG + "o0"])
         p = got[0][1]
         xy = np.asarray(p.xy)
-        np.testing.assert_allclose(np.asarray(p.z), 70.0)
+        z = np.asarray(p.z)
+        self.assertAlmostEqual(z[-1], 70.0)                       # (the portal: the floor)
+        np.testing.assert_allclose(z[:-1], 70.0 - grading.CW_MOUTH_OUT_DROP_M)     # (under the deck: in its slab)
         np.testing.assert_allclose(xy[-1], [0.0, 0.0])          # (the road's way: out, then in to the portal)
         self.assertGreaterEqual(xy[:, 0].min(), -20.0 + 4.0 - 1e-6)    # (short of the run's end by the half width)
         self.assertEqual(p.rank, grading.GRADE_RANK_NONE)
 
-    def test_none_without_a_deck_or_a_hill_or_outside(self):
+    def test_half_width_over_a_valley(self):
+        # nothing over the line (the deck spans a valley from the portal): the mouth plan's reach alone, lowered
+        import grading
+        deck = {"d": (np.array([[-60.0, 0.0], [0.0, 0.0]]), 5.0)}
+        got = self.run_(deck, lambda x: np.full(np.shape(x), 50.0))
+        self.assertEqual(len(got), 1)
+        xy, z = np.asarray(got[0][1].xy), np.asarray(got[0][1].z)
+        self.assertAlmostEqual(xy[:, 0].min(), -4.0)                  # (the half width: 4 m)
+        np.testing.assert_allclose(z[:-1], 70.0 - grading.CW_MOUTH_OUT_DROP_M)
+
+    def test_none_without_a_deck_or_outside(self):
         deck = {"d": (np.array([[-60.0, 0.0], [0.0, 0.0]]), 5.0)}
         self.assertEqual(self.run_({}, self.hill), [])                                    # (a road on the ground)
         self.assertEqual(self.run_({"d": (np.array([[-60.0, 30.0], [0.0, 30.0]]), 5.0)}, self.hill), [])
-        self.assertEqual(self.run_(deck, lambda x: np.full(np.shape(x), 69.8)), [])       # (nothing over the line)
         self.assertEqual(self.run_(deck, self.hill, on=False), [])                        # (not solved here)
 
 
