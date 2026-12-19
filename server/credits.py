@@ -308,7 +308,7 @@ def _japan_feature_ids(conn):
     lat, lon, _ = anchor.frame.enu_to_geodetic(fx, fy, 0.0)
     lat, lon = float(lat), float(lon)
     dlat = JAPAN_NEAR_M / 110540.0
-    dlon = JAPAN_NEAR_M / (111320.0 * max(0.1, math.cos(math.radians(lat))))
+    dlon = JAPAN_NEAR_M / (111320.0 * max(0.1, float(dnp.cos(math.radians(lat)))))
     ids = set()
     for key in mapcells.cells_for_bbox(lat - dlat, lon - dlon, lat + dlat, lon + dlon):
         for layer in ("roads", "buildings"):
