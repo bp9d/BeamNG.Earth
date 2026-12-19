@@ -7859,8 +7859,8 @@ class _Planner:
                     continue
                 d = min(MOUTH_PLAN_M, float(s[-1]))
                 at = d if at_start else float(s[-1]) - d
-                pin = np.array([np.interp(at, s, xy[:, 0]), np.interp(at, s, xy[:, 1])])
-                zin = float(np.interp(at, s, z))
+                pin = np.array([dnp.interp(at, s, xy[:, 0]), dnp.interp(at, s, xy[:, 1])])
+                zin = float(dnp.interp(at, s, z))
                 zend = float(z[0 if at_start else -1])
                 u = end - pin
                 lu = float(dnp.hypot(u[0], u[1]))
