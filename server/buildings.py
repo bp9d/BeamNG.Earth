@@ -3899,6 +3899,7 @@ def _with_monorail(lines, frame, road_layers, x0, y0):
         if jm is not None:
             lines.monorail = jm.tile_lines(frame, road_layers, x0, y0)
     except Exception as ex:
+        import logging
         logging.getLogger("earthd.buildings").warning("monorail lines: %s: %s", type(ex).__name__, ex)
     return lines
 
