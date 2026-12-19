@@ -8030,7 +8030,7 @@ class _Planner:
         if CW_LINK_RANK and keys and _cw_any():
             # (japan/profile: where the carriageways are solved, a side road far above or below is not eased onto the
             # road beside it: CW_RANK_HEIGHT_FADE_M; by the first cell's middle, every caller of these keys the same)
-            lo0, la0, lo1, la1 = (float(v) for v in sorted(keys, key=str)[0].bounds())
+            lo0, la0, lo1, la1 = (float(v) for v in mapcells.CellKey(*sorted(keys, key=str)[0]).bounds())
             if CW_ON or _xs.on_at((la0 + la1) / 2, (lo0 + lo1) / 2):
                 pack.rank_height_fade = CW_RANK_HEIGHT_FADE_M
         out = (plans, pack)
