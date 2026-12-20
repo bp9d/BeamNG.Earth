@@ -818,7 +818,222 @@ def _level_rows_made(feats, idx):
     rule = _rule_many(feats, idx)
     answers = _lidar_answers(feats) if LIDAR_GAPS_ON else {}
     lid = [answers.get(str(feats.ids[i])) or () for i in idx] if answers else None
-    return _level_steps(feats, idx, rule, _STEP_LIDAR | _STEP_GAPS, lid)
+    return _skew_portals(feats, idx, _level_steps(feats, idx, rule, _STEP_LIDAR | _STEP_GAPS, lid))
+
+
+# (japan/profile) A carriageway's portal under another carriageway crossing it at a skew: the kernel's rule
+# (TUNNEL_PORTAL_*) clears the tube's centre line only, and at 33 degrees the portal's corner stood 4 m inside the road
+# over it, its terrain hole along that road's edge, 7.7 m deep (Joyama's link under Route 3, 33.8252 N 130.6072 E, "still
+# like this", the user 2026-12-20; the real portal stands further out, a level apron between it and the road). The portal
+# goes out along its road until its whole face, there and SKEW_PORTAL_IN_M inside (the mouth graded at its floor), is
+# clear of that carriageway; where the carriageways are solved (crossings.on_at), between motorway and trunk family
+# roads. The ground over the tube is levelled with the road over it: grading._mouth_lids. BNE_CW_SKEW_PORTAL=off: none
+SKEW_PORTAL_ON = os.environ.get("BNE_CW_SKEW_PORTAL", "on") != "off"
+SKEW_PORTAL_SIN = dmath.sin(math.radians(60.0))     # a crossing squarer than this is the kernel's alone
+SKEW_PORTAL_MIN_SIN = 0.2       # flatter: roads side by side, not one over the other
+SKEW_PORTAL_REACH_M = 40.0      # m into the tunnel the crossing is looked for
+SKEW_PORTAL_GROW_M = 30.0       # m a portal moves at most
+SKEW_PORTAL_CLEAR_M = 1.5       # m its face keeps from the carriageway's edge (its shoulder)
+SKEW_PORTAL_IN_M = 4.0          # m inside it (grading.MOUTH_PLAN_M)
+SKEW_PORTAL_SIDE_M = 0.5        # m beside the tube its terrain hole reaches (tunnel_hole_mask)
+
+
+def _family_spec(sp):
+    import carriageways
+    return sp is not None and carriageways.family(sp.cls) is not None
+
+
+def skew_portal_out(line, s, at, out, roads, half):
+    """m the portal at arc at of a tunnel's road (line (n, 2), arcs s) moves outwards (out: -1 towards the line's start,
+    1 its end) until its face, half m either side, clears the roads [(line, half width)] crossing over the tunnel at a
+    skew near it; 0.0 where it does, None where it does not within SKEW_PORTAL_GROW_M or the line. Pure."""
+    line = np.asarray(line, np.float64)[:, :2]
+    s = np.asarray(s, np.float64)
+    inner = at - out * SKEW_PORTAL_REACH_M
+    over = []
+    for ln, hw in roads:
+        ln = np.asarray(ln, np.float64)[:, :2]
+        if len(ln) < 2:
+            continue
+        for sc, sin in _line_hits(line, s, ln):
+            if min(at, inner) <= sc <= max(at, inner) and SKEW_PORTAL_MIN_SIN <= sin <= SKEW_PORTAL_SIN:
+                over.append((ln, float(hw)))
+                break
+    if not over:
+        return 0.0
+
+    def clear(t, need):
+        a, b = max(t - 1.0, 0.0), min(t + 1.0, float(s[-1]))
+        p = np.array([[dnp.interp(v, s, line[:, 0]), dnp.interp(v, s, line[:, 1])] for v in (t, a, b)])
+        d = p[2] - p[1]
+        d = d / max(float(dnp.hypot(d[0], d[1])), 1e-9)
+        nrm = np.array([-d[1], d[0]])
+        for q in (p[0], p[0] + nrm * half, p[0] - nrm * half):
+            for ln, hw in over:
+                v = ln[1:] - ln[:-1]
+                u = np.clip(((q - ln[:-1]) * v).sum(1) / np.maximum((v * v).sum(1), 1e-12), 0.0, 1.0)
+                if float(dnp.hypot(*(ln[:-1] + u[:, None] * v - q).T).min()) < hw + need:
+                    return False
+        return True
+    if clear(at, SKEW_PORTAL_CLEAR_M):
+        return 0.0
+    for ext in np.arange(1.0, SKEW_PORTAL_GROW_M + 1e-6, 1.0):
+        t = at + out * ext
+        if t < 0.0 or t > s[-1]:
+            break
+        if clear(t, SKEW_PORTAL_CLEAR_M) and clear(t - out * SKEW_PORTAL_IN_M, SKEW_PORTAL_CLEAR_M):
+            return float(ext)
+    return None
+
+
+def _line_hits(a, s, b):
+    """[(arc on polyline a (arcs s), sine of the angle)] of the crossings of polylines a and b. Pure."""
+    r, v = a[1:] - a[:-1], b[1:] - b[:-1]
+    den = r[:, None, 0] * v[None, :, 1] - r[:, None, 1] * v[None, :, 0]
+    w = b[None, :-1] - a[:-1, None]
+    ok = np.abs(den) > 1e-12
+    dn = np.where(ok, den, 1.0)
+    t = np.where(ok, (w[..., 0] * v[None, :, 1] - w[..., 1] * v[None, :, 0]) / dn, -1.0)
+    u = np.where(ok, (w[..., 0] * r[:, None, 1] - w[..., 1] * r[:, None, 0]) / dn, -1.0)
+    out = []
+    for i, j in zip(*np.nonzero((t >= 0) & (t <= 1) & (u >= 0) & (u <= 1))):
+        n = float(dnp.hypot(r[i, 0], r[i, 1]) * dnp.hypot(v[j, 0], v[j, 1]))
+        out.append((float(s[i] + t[i, j] * (s[i + 1] - s[i])), float(abs(den[i, j]) / max(n, 1e-12))))
+    return out
+
+
+def _skew_region(feats):
+    """Are the portals of feats' cell moved by _skew_portals (its middle where the carriageways are solved)?"""
+    if not SKEW_PORTAL_ON:
+        return False
+    b = _cell_bounds(feats)
+    if b is None:
+        return False
+    import crossings
+    return crossings.on_at((b[1] + b[3]) / 2, (b[0] + b[2]) / 2)
+
+
+def _skew_portals(feats, idx, rows):
+    """rows (the level ranges of features idx) with the tunnel portals of motorway and trunk family roads moved out past
+    the carriageways over them (skew_portal_out), where _skew_region. Pure given feats."""
+    if not any(r[2] == "tunnel" for rr in rows for r in rr) or not _skew_region(feats):
+        return rows
+    import roadmesh
+    specs = _road_specs_kept(feats)
+    todo = [k for k, i in enumerate(idx) if _family_spec(specs[i]) and any(r[2] == "tunnel" for r in rows[k])]
+    if not todo:
+        return rows
+    raw = _raw_memo(feats)
+    fam = [(j, _single_ring(feats, j)) for j in range(len(feats)) if _family_spec(specs[j])]
+    fam = [(j, r, r.min(0), r.max(0)) for j, r in fam if r is not None]
+    out = list(rows)
+    for k in todo:
+        i = idx[k]
+        ring = _single_ring(feats, i)
+        if ring is None:
+            continue
+        c = 111320.0 * dmath.cos(math.radians(float(ring[0, 1])))
+        m = (ring - ring[0]) * [c, 111320.0]
+        s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(m, axis=0).T))]
+        if s[-1] <= 0.0:
+            continue
+        half = specs[i].width / 2 + roadmesh.TUNNEL_SHOULDER + SKEW_PORTAL_SIDE_M
+        rr, pad = list(out[k]), 100.0 / 111320.0 * 1.3
+        for n, (a, b, kind) in enumerate(rr):
+            if kind != "tunnel":
+                continue
+            ends = [a, b]
+            for e, sgn in ((0, -1), (1, 1)):
+                f = ends[e]
+                if f <= 1e-9 or f >= 1.0 - 1e-9:
+                    continue                    # (it goes on in another segment, or is the map's end: no ground to take)
+                p = np.array([dnp.interp(f * s[-1], s, ring[:, 0]), dnp.interp(f * s[-1], s, ring[:, 1])])
+                roads = []
+                for j, r, lo, hi in fam:
+                    if j == i or (lo > p + pad).any() or (hi < p - pad).any():
+                        continue
+                    for q in cut_ground(r, raw[j]):
+                        roads.append(((q - ring[0]) * [c, 111320.0], specs[j].width / 2))
+                ext = skew_portal_out(m, s, f * s[-1], sgn, roads, half) if roads else 0.0
+                if ext:
+                    ends[e] = f + sgn * ext / s[-1]
+            lo_, hi_ = rr[n - 1][1] if n else 0.0, rr[n + 1][0] if n + 1 < len(rr) else 1.0
+            rr[n] = (float(max(ends[0], lo_)), float(min(ends[1], hi_)), kind)
+        out[k] = rr
+    return out
+
+
+def joins_family(feats, i):
+    """Does road i of feats meet a motorway or trunk family road of feats end to end (JOIN_FAMILY_M)? Pure."""
+    got = feats.__dict__.get("_family_ends")
+    if got is None:
+        specs = _road_specs_kept(feats)
+        pts = [r[[0, -1]] for r in (_single_ring(feats, j) for j in range(len(feats)) if _family_spec(specs[j]))
+               if r is not None]
+        got = feats.__dict__["_family_ends"] = np.concatenate(pts) if pts else np.zeros((0, 2))
+    ring = _single_ring(feats, i)
+    if ring is None or not len(got):
+        return False
+    c = 111320.0 * dmath.cos(math.radians(float(ring[0, 1])))
+    d = (ring[[0, -1]][:, None, :] - got[None]) * [c, 111320.0]
+    return bool((dnp.hypot(d[..., 0], d[..., 1]) <= JOIN_FAMILY_M).any())
+
+
+JOIN_FAMILY_M = 1.0
+
+
+def cut_ground(ring, ranges):
+    """ring's pieces outside its off-ground ranges (sorted (a, b, kind)). Pure."""
+    at, out = 0.0, []
+    for a, b, _k in list(ranges) + [(1.0, 1.0, "")]:
+        if a - at > MIN_PART:
+            out.append(np.asarray(sub_polyline(ring, at, a), np.float64)[:, :2] if (at, a) != (0.0, 1.0) else ring)
+        at = max(at, b)
+    return out
+
+
+SHORT_BOX_M = 12.0      # m: no low box shorter than this before a full tube (no_short_box)
+
+
+def no_short_box(bare, kinds, s):
+    """kinds (portal_cover's of the sections bare) with an open run at a tunnel's end that became a low box under
+    SHORT_BOX_M long before a full tube open again: a 9 m box 5 m high stood or not before Joyama's 6.8 m tube by 6 cm of
+    its floor (the 1.5 m of cover it asks for). Pure."""
+    out = np.array(kinds, np.int64)
+    n = len(out)
+    for idx in (range(n), range(n - 1, -1, -1)):
+        run = []
+        for q in idx:
+            if bare[q] != 0 or out[q] != 1:
+                break
+            run.append(q)
+        if run and len(run) < n and out[run[-1] + (1 if run[0] == 0 else -1)] == 2 \
+                and abs(float(s[run[-1]] - s[run[0]])) < SHORT_BOX_M:
+            out[run] = 0
+    return out
+
+
+def skew_cover(xy, s, kinds, lines, halves, half):
+    """kinds (cover_roads') with an open run at either end of the tunnel covered as the section it leads into, as far out
+    as that section's face clears the carriageways over it (skew_portal_out: the same road, the same answer as
+    _skew_portals' portal). Pure."""
+    kinds = np.array(kinds, np.int64)
+    s = np.asarray(s, np.float64)
+    roads = list(zip(lines, halves))
+    cov = np.flatnonzero(kinds > 0)
+    if not len(cov) or not roads:
+        return kinds
+    for i, sgn in ((int(cov[0]), -1), (int(cov[-1]), 1)):
+        gap = s[i] - s[0] if sgn < 0 else s[-1] - s[i]
+        if gap <= 0.0 or gap > SKEW_PORTAL_GROW_M + SECTION_MIN_M:
+            continue
+        ext = skew_portal_out(xy, s, float(s[i]), sgn, roads, half)
+        if ext == 0.0:
+            continue
+        ext = gap if ext is None or gap - ext < SECTION_MIN_M else ext
+        m = (s >= s[i] - ext - 1e-6) & (s < s[i]) if sgn < 0 else (s <= s[i] + ext + 1e-6) & (s > s[i])
+        kinds[m] = kinds[i]
+    return kinds
 
 
 def _level_many(feats, idx, memo=None):
@@ -1019,6 +1234,8 @@ def _facts_key(feats, kind, extra):
     # (MAPPED_RANGES: the facts of the mapped ranges, apart from everyone else's)
     if MAPPED_RANGES():
         kind = f"{kind}.mapped2"        # (2, t1j: the tunnels' specs by the mapped ranges, _bridge_specs)
+    elif kind == "ranges" and _skew_region(feats):
+        kind = "ranges.sp1"             # (japan/profile: _skew_portals' portals)
     return revisit.format_key("cellfacts", FACTS_FORMAT, kind, cid, extra)
 
 
@@ -11181,8 +11398,12 @@ class TunnelProfiles(BridgeProfiles):
                     kinds = tunnel_kinds(s, (g if gc is None else gc) - floor)
                     fl = {}
                 if not fl.get("buried"):
+                    bare = kinds
                     kinds = portal_cover(kinds, (g if gc is None else gc) - floor, pool[k][0], s)
+                    if SKEW_PORTAL_ON and self._family_here(pool[k][0], xy):
+                        kinds = no_short_box(bare, kinds, s)
                 kinds = self._cover_roads(xy, s, kinds, ground, (g if gc is None else gc) - floor)
+                kinds = self._skew_cover(pool[k][0], xy, s, kinds, ground)
                 if racedig.ON:          # (under a racetrack: dug under its band, the track's surface kept)
                     dug = self._race_dig(pool[k][0], xy, s, floor, kinds, ground)
                     if dug is not None:
@@ -11749,6 +11970,32 @@ class TunnelProfiles(BridgeProfiles):
         room = zr - dnp.interp(np.asarray(arcs), s, floor) - BORE_FIT_M
         room = room[np.isfinite(room)]
         return float(room.min()) if len(room) else None
+
+    def _family_here(self, spec, xy):
+        """(japan/profile) Is spec's road of the motorway or trunk family, its line xy where the carriageways are solved?"""
+        if not _family_spec(spec):
+            return False
+        import crossings
+        la, lo, _ = self.frame.enu_to_geodetic(np.asarray(xy)[:1, 0], np.asarray(xy)[:1, 1], 0.0)
+        return crossings.on_at(float(np.asarray(la)[0]), float(np.asarray(lo)[0]))
+
+    def _skew_cover(self, spec, xy, s, kinds, ground):
+        """(japan/profile) skew_cover of a motorway or trunk family tunnel where the carriageways are solved."""
+        if not SKEW_PORTAL_ON or len(xy) < 2 or not (np.asarray(kinds) > 0).any() or (kinds[0] and kinds[-1]) \
+                or not self._family_here(spec, xy):
+            return kinds
+        import carriageways
+        import roadmesh
+        lo_, hi_ = np.asarray(xy)[:, :2].min(0) - 5.0, np.asarray(xy)[:, :2].max(0) + 5.0
+        lines, halves = [], []
+        for gk, lns in (ground or {}).items():
+            hw = self._hw.get(gk) if carriageways.family(self._gcls.get(gk)) is not None else None
+            for ln in lns if hw is not None else ():
+                ln = np.asarray(ln, np.float64)[:, :2]
+                if len(ln) >= 2 and (ln.min(0) <= hi_).all() and (ln.max(0) >= lo_).all():
+                    lines.append(ln)
+                    halves.append(hw)
+        return skew_cover(xy, s, kinds, lines, halves, spec.width / 2 + roadmesh.TUNNEL_SHOULDER + SKEW_PORTAL_SIDE_M)
 
     def _road_caps(self, xy, floor, th, ups, mouths, width, ground):
         """A low arch's stone tops (roadmesh.LOW_CAP_M back from each portal face over its mouth) and face reaches where

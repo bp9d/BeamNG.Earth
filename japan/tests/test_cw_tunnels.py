@@ -120,5 +120,119 @@ class MouthOutsTest(unittest.TestCase):
         self.assertEqual(self.run_(deck, self.hill, on=False), [])                        # (not solved here)
 
 
+def across(sin_deg, at=15.0, half=200.0):
+    """A straight road crossing the x axis at x = at, sin_deg degrees from it."""
+    d = np.array([np.cos(np.radians(sin_deg)), np.sin(np.radians(sin_deg))])
+    return np.array([[at, 0.0] - d * half, [at, 0.0] + d * half])
+
+
+class SkewPortalTest(unittest.TestCase):
+    """roads.skew_portal_out / skew_cover: a portal's whole face clear of the carriageway over it at a skew."""
+    line = np.stack([np.arange(-60.0, 101.0, 4.0), np.zeros(41)], 1)     # the tunnel's road; its portal at x 0, in at +x
+    s = np.arange(0.0, 161.0, 4.0)
+
+    def out(self, road, hw=4.8, half=5.85):
+        return roads.skew_portal_out(self.line, self.s, 60.0, -1, [(road, hw)], half)
+
+    def test_corner_cleared(self):
+        # Joyama's link: 33 degrees, 15 m inside (the centre line clears the road, the corner stands in it)
+        road = across(33.0)
+        ext = self.out(road)
+        self.assertTrue(5.0 <= ext <= 16.0, ext)
+        d, n = road[1] - road[0], None
+        n = np.array([-d[1], d[0]]) / np.hypot(*d)
+        for y in (-5.85, 5.85):
+            for x in (-ext, -ext + roads.SKEW_PORTAL_IN_M):
+                self.assertGreaterEqual(abs(float((np.array([x, y]) - road[0]) @ n)), 4.8 + roads.SKEW_PORTAL_CLEAR_M - 1e-6)
+
+    def test_mirrored_end(self):
+        line = self.line * [-1.0, 1.0]
+        got = roads.skew_portal_out(line[::-1], self.s, 100.0, 1, [(across(33.0) * [-1.0, 1.0], 4.8)], 5.85)
+        self.assertEqual(got, self.out(across(33.0)))
+
+    def test_square_clear_or_flat_crossings_stay(self):
+        self.assertEqual(self.out(across(80.0)), 0.0)                 # (the kernel's rule clears a square one)
+        self.assertEqual(self.out(across(33.0, at=38.0)), 0.0)        # (far in: clear)
+        self.assertEqual(self.out(across(5.0)), 0.0)                  # (side by side)
+        self.assertEqual(roads.skew_portal_out(self.line, self.s, 60.0, -1, [], 5.85), 0.0)
+
+    def test_cover(self):
+        s = np.arange(0.0, 101.0, 2.0)
+        xy = np.stack([s - 12.0, np.zeros(len(s))], 1)                  # (the range moved 12 m out; covered from x 0)
+        kinds = np.where(xy[:, 0] >= 0.0, 1, 0)
+        kinds[-1] = 1
+        got = roads.skew_cover(xy, s, kinds, [across(33.0)], [4.8], 5.85)
+        self.assertTrue((got == 1).all())
+        np.testing.assert_array_equal(roads.skew_cover(xy, s, kinds, [across(80.0)], [4.8], 5.85), kinds)
+
+
+class ShortBoxTest(unittest.TestCase):
+    def test_short_box_before_a_tube_is_open(self):
+        s = np.arange(0.0, 100.0, 3.0)
+        bare = np.full(len(s), 2)
+        bare[:4] = bare[-4:] = 0
+        box = np.where(bare == 0, 1, 2)
+        np.testing.assert_array_equal(roads.no_short_box(bare, box, s), bare)
+        bare[:8] = 0                                                # (21 m: a box of its own)
+        box = np.where(bare == 0, 1, 2)
+        got = roads.no_short_box(bare, box, s)
+        self.assertTrue((got[:8] == 1).all() and (got[-4:] == 0).all())
+
+
+class MouthLidTest(unittest.TestCase):
+    """grading._Planner._mouth_lids: the ground over the tube level with the carriageway over it."""
+
+    def run_(self, rank, road=None, on=True, z=77.0):
+        import grading
+
+        class Spec(MouthOutsTest.Spec):
+            cls, link = "trunk", True
+        p = grading._Planner.__new__(grading._Planner)
+        p.frame = MouthOutsTest.Frame()
+        xy = np.stack([np.arange(0.0, 81.0, 4.0), np.zeros(21)], 1)
+        road = across(33.0, at=28.0) if road is None else road
+        pl = grading.Plan(road, np.full(2, z), 5.8)
+        pl.rank = rank
+        old = grading._xs.on_at
+        try:
+            grading._xs.on_at = lambda la, lo: on
+            return p._mouth_lids([("t", Spec(), xy, np.full(21, 70.0), 1)], [("r", pl)])
+        finally:
+            grading._xs.on_at = old
+
+    def test_level_with_the_road(self):
+        import grading
+        got = self.run_(116)
+        self.assertEqual([f for f, _p in got], ["t" + grading.TUNNEL_TAG + "l0"])
+        xy = np.asarray(got[0][1].xy)
+        np.testing.assert_allclose(got[0][1].z, 77.0)
+        self.assertAlmostEqual(xy[0, 0], grading.CW_MOUTH_LID_IN_M)
+        self.assertAlmostEqual(xy[-1, 0], 28.0)
+
+    def test_none(self):
+        self.assertEqual(self.run_(112), [])                            # (a street over it)
+        self.assertEqual(self.run_(116, across(85.0, at=28.0)), [])      # (square: the bank as it is)
+        self.assertEqual(self.run_(116, on=False), [])
+        self.assertEqual(self.run_(116, z=74.0), [])                    # (no room over the tube)
+
+
+class RampRankTest(unittest.TestCase):
+    def test_one_way_street_onto_a_bypass(self):
+        import grading
+        from types import SimpleNamespace as NS
+        spec = lambda **k: NS(**dict(dict(cls="unclassified", link=False, oneway=True), **k))    # noqa: E731
+        p = grading._Planner.__new__(grading._Planner)
+        feats = NS(index=lambda f: {"a": 0, "b": 1}.get(f, -1))
+        rows = [("a", spec()), ("a:1", spec()), ("b", spec()), ("a", spec(oneway=False)), ("a", spec(cls="residential"))]
+        plans = [(f, NS(rank=108)) for f, _s in rows]
+        old = roads.home_copy, roads.joins_family
+        try:
+            roads.home_copy, roads.joins_family = lambda f, i: None, lambda f, i: i == 0
+            p._ramp_ranks(feats, plans, [s for _f, s in rows])
+        finally:
+            roads.home_copy, roads.joins_family = old
+        self.assertEqual([q.rank for _f, q in plans], [112, 112, 108, 108, 108])
+
+
 if __name__ == "__main__":
     unittest.main()

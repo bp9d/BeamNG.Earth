@@ -677,6 +677,20 @@ CW_MOUTH_OUT_MAX_M = 40.0   # m out of a portal along the deck at most
 # down to its floor, 3-5 m out of its centre 1.2-7 m low ("still dented", the user 2026-12-09). BNE_CW_MOUTH_RANK=off:
 # as before
 CW_MOUTH_RANK = os.environ.get("BNE_CW_MOUTH_RANK", "on") != "off"
+# (japan/profile) the ground over a carriageway's tube from its portal to a carriageway crossing over it at a skew
+# (roads._skew_portals moved the portal out from under it): level with that road, as it is built (an apron behind the
+# portal at the road's height), not the DEM's old slope 4-7 m under its edge (Joyama's link under Route 3: the tube
+# stood out of it, its terrain holes along the road). _Planner._mouth_lids. BNE_CW_MOUTH_LID=off: none
+CW_MOUTH_LID = os.environ.get("BNE_CW_MOUTH_LID", "on") != "off"
+CW_MOUTH_LID_IN_M = 7.0     # m inside the portal it begins (past the mouth's plan and its hole)
+CW_MOUTH_LID_SIDE_M = 1.0   # m past the tube's walls either side
+CW_MOUTH_LID_OVER_M = 5.5   # m over the tube's floor at least (the lowest tube of a major road, its soil)
+# (japan/profile) a one-way street that joins a motorway or trunk family road (the map's unclassified or tertiary slip
+# road onto a bypass) takes a secondary road's rank in the ground blend: as a street it gave way to the prefectural road
+# beside it, 3 m lower, and the ground fell 1.2-2 m across its 6 m of lane (Munakata, 33.79686 N 130.57712 E, the user
+# 2026-12-20). Where the carriageways are solved. BNE_CW_RAMP_RANK=off: none
+CW_RAMP_RANK = os.environ.get("BNE_CW_RAMP_RANK", "on") != "off"
+CW_RAMP_CLASSES = ("unclassified", "tertiary")
 CW_MOUTH_OUT_STEP_M = 2.0   # m between the samples
 CW_MOUTH_OUT_UNDER_M = 0.5  # m the ground falls under the floor's line where the run stops (the deck's span begins)
 CW_MOUTH_OUT_OVER_M = 0.3   # m some sample's ground stands over the line at least (else the half width alone)
@@ -2844,6 +2858,8 @@ class _Planner:
             plans.extend(mouths)
             if CW_MOUTH_OUT:
                 plans.extend(self._mouth_outs(secs, portals))
+            if CW_MOUTH_LID:
+                plans.extend(self._mouth_lids(secs, base, portals))
             covers = [(xy, spec.width / 2 + TUNNEL_KEEP_M) for _f, spec, xy, _z, k in _twin_trimmed(secs) if k]
             opens = [(xy, spec) for _f, spec, xy, _z, k in secs if k == 0]
         # (the plans' roads as the road stage made them, or not: a tunnel's portals are graded by the stage alone,
@@ -3175,6 +3191,9 @@ class _Planner:
             if _cw_any() and plans:
                 try:
                     self._apply_carriageways(plans, pspecs)
+                    b = key.bounds()
+                    if CW_RAMP_RANK and _xs.on_at((b[1] + b[3]) / 2, (b[0] + b[2]) / 2):
+                        self._ramp_ranks(feats, plans, pspecs)
                 except Exception as e:      # as they were rather than no grading
                     _caught(e)
                     log.debug("grading: carriageways of %s: %s: %s", key, type(e).__name__, e)
@@ -7830,6 +7849,82 @@ class _Planner:
             r = grade_rank(sp)
             p.rank = r - 1 if CW_LINK_RANK and _is_link(sp) and r > GRADE_RANK_NONE + 1 else r
 
+    def _mouth_lids(self, secs, roads, portals=None):
+        """(fid, Plan) of the ground over a motorway or trunk family road's covered section between its portal and a
+        family road of roads ([(fid, Plan)]: the road stage's) crossing over it at a skew (roads.skew_portal_out's
+        crossings): along the tube from CW_MOUTH_LID_IN_M inside the portal to the crossing at that road's height beside
+        it, CW_MOUTH_LID_OVER_M over the tube's floor at least. Where the carriageways are solved (crossings.on_at). No
+        grade rank."""
+        import roadmesh
+        out = []
+        fam = None
+        for n, (fid, spec, xy, z, kind) in enumerate(secs):
+            if not kind or len(xy) < 2 or not roadsmod._family_spec(spec):
+                continue
+            xy = np.asarray(xy, np.float64)[:, :2]
+            z = np.asarray(z, np.float64)
+            la, lo, _ = self.frame.enu_to_geodetic(xy[:1, 0], xy[:1, 1], 0.0)
+            if not _xs.on_at(float(np.asarray(la)[0]), float(np.asarray(lo)[0])):
+                continue
+            if fam is None:         # (a family road's rank, its link's one under it)
+                low = GRADE_RANK_BUILT + 2 * JUNCTION_RANK["trunk"] - 1
+                fam = [(str(f).split(":")[0], np.asarray(p.xy, np.float64)[:, :2], np.asarray(p.z, np.float64),
+                        float(np.median(np.asarray(p.half if p.road_half is None else p.road_half, np.float64))))
+                       for f, p in roads if getattr(p, "rank", GRADE_RANK_NONE) >= low and len(p.xy) >= 2]
+            same = lambda m: 0 <= m < len(secs) and secs[m][0] == fid     # noqa: E731
+            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+            for at_start in (True, False):
+                endpoint = xy[0 if at_start else -1]
+                if portals is not None and portals.get((fid, tuple(np.round(endpoint, 3)))) is False:
+                    continue
+                nb = n - 1 if at_start else n + 1
+                if same(nb) and secs[nb][4] != 0:
+                    continue
+                best = None                     # (the nearest crossing: m inside the portal, its road)
+                for f, ln, lz, hw in fam:
+                    if f == str(fid).split(":")[0] or (ln.min(0) > xy.max(0)).any() or (ln.max(0) < xy.min(0)).any():
+                        continue
+                    for sc, sin in roadsmod._line_hits(xy, s, ln):
+                        d = sc if at_start else float(s[-1]) - sc
+                        if d <= roadsmod.SKEW_PORTAL_REACH_M and sin <= roadsmod.SKEW_PORTAL_SIN \
+                                and sin >= roadsmod.SKEW_PORTAL_MIN_SIN and (best is None or d < best[0]):
+                            best = (d, ln, lz)
+                if best is None or best[0] < CW_MOUTH_LID_IN_M + 2.0:
+                    continue
+                d, ln, lz = best
+                ss = np.linspace(CW_MOUTH_LID_IN_M, d, max(2, int(math.ceil((d - CW_MOUTH_LID_IN_M) / 2.0)) + 1))
+                at = ss if at_start else float(s[-1]) - ss
+                pxy = np.stack([dnp.interp(at, s, xy[:, 0]), dnp.interp(at, s, xy[:, 1])], 1)
+                pz = np.array([_line_z(ln, lz, q) for q in pxy])
+                if (pz < dnp.interp(at, s, z) + CW_MOUTH_LID_OVER_M).any():
+                    continue
+                if not at_start:
+                    pxy, pz = pxy[::-1], pz[::-1]
+                p = Plan(pxy, pz, spec.width / 2 + roadmesh.TUNNEL_SHOULDER + CW_MOUTH_LID_SIDE_M)
+                p.rank = GRADE_RANK_NONE
+                out.append((fid + TUNNEL_TAG + ("l0" if at_start else "l1"), p))
+        return out
+
+    def _ramp_ranks(self, feats, plans, specs):
+        """(CW_RAMP_RANK) the plans of the cell's one-way CW_RAMP_CLASSES roads that meet a motorway or trunk family road
+        end to end given a secondary road's grade rank, in place, where the carriageways are solved. Told by the road's
+        home copy (roads.home_copy): the same in every cell it crosses."""
+        rank = GRADE_RANK_BUILT + 2 * JUNCTION_RANK["secondary"]
+        memo = {}
+        for (fid, p), sp in zip(plans, specs):
+            if sp is None or sp.link or not sp.oneway or sp.cls not in CW_RAMP_CLASSES \
+                    or not GRADE_RANK_BUILT <= getattr(p, "rank", GRADE_RANK_NONE) < rank:
+                continue
+            key = str(fid).split(":")[0]
+            if key not in memo:
+                memo[key] = False
+                i = feats.index(key)
+                if i >= 0:
+                    got = roadsmod.home_copy(feats, i) or (feats, i)
+                    memo[key] = roadsmod.joins_family(*got)
+            if memo[key]:
+                p.rank = rank
+
     def _mouth_outs(self, secs, portals=None):
         """(fid, Plan) of the ground under a deck that runs on into a covered section's portal (CW_MOUTH_OUT): out of
         the portal along the floor's line (its last MOUTH_PLAN_M, straight on at its grade), while each sample lies on
@@ -10599,6 +10694,14 @@ def _seg_dist(line, p):
     ab = b - a
     t = np.clip(((p - a) * ab).sum(1) / np.maximum((ab * ab).sum(1), 1e-12), 0.0, 1.0)
     return float(dnp.hypot(*(a + t[:, None] * ab - p).T).min())
+
+
+def _line_z(line, z, p):
+    """The height of the point of polyline line (heights z) nearest p. Pure."""
+    a, ab = line[:-1], line[1:] - line[:-1]
+    t = np.clip(((p - a) * ab).sum(1) / np.maximum((ab * ab).sum(1), 1e-12), 0.0, 1.0)
+    j = int(np.argmin(dnp.hypot(*(a + t[:, None] * ab - p).T)))
+    return float(z[j] + t[j] * (z[j + 1] - z[j]))
 
 
 def _never_raised(spec):
