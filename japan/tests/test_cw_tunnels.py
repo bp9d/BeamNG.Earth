@@ -317,5 +317,31 @@ class GroundWeightTest(unittest.TestCase):
         self.assertLess(np.abs(np.diff(z, 2)).max(), 0.01 * 16.0 / 25.0 * 1.06)     # the class's curve limit
 
 
+class DipCeilingTest(unittest.TestCase):
+    def test_a_hill_comes_back_to_its_ground(self):
+        import grading
+        dq = np.arange(0.0, grading.XS_FLOOR_M + 1.0)
+        past = np.maximum(dq - 28.0, 0.0)
+        for grade in (0.08, 0.14):
+            ground = 1.4 + grade * dq                       # 1.4 m over the dip's floor at the crossing, climbing
+            road = np.minimum(ground, grading.dip_ceiling(0.0, past, dq, True))
+            self.assertAlmostEqual(float(road[-1]), float(ground[-1]))          # (no step where the ceiling ends)
+            self.assertEqual(float(road[0]), 0.0)
+        self.assertLess(float(grading.dip_ceiling(0.0, past, dq, False)[-1]), 8.0)      # (elsewhere as it was)
+
+
+class RegionOnlyTest(unittest.TestCase):
+    def test_headroom_by_the_place_whatever_is_on(self):
+        from unittest import mock
+        import crossings
+        import geodesy
+        import grading
+        japan = lambda la, lo: 30.0 < la < 46.0 and 128.0 < lo < 146.0
+        with mock.patch.object(crossings, "ON", True), mock.patch.object(crossings, "region", lambda: japan):
+            at = lambda la, lo: grading._cw_headroom(geodesy.EnuFrame(la, lo), (0.0, 0.0))
+            self.assertEqual(at(33.8, 130.6), grading.CW_HEADROOM_REGION_M)
+            self.assertEqual(at(-31.9, 115.9), grading.CW_HEADROOM_M)
+
+
 if __name__ == "__main__":
     unittest.main()

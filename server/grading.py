@@ -703,6 +703,12 @@ CW_MAX_M = 8000.0       # m: a carriageway chain is cut here (a branch point or 
 CW_HEADROOM_M = roadsmod.MIN_BRIDGE_HEADROOM_M + roadsmod.BRIDGE_HEADROOM_MARGIN_M   # m of headroom the carriageways
                         # keep over one another, the roads and the tracks under them (+ the deck's depth): the decks' own
                         # (roads.deck_road_clear), so their girders clear what they span
+# (japan/profile) the same over a road in the solver's region: Japan's road clearance (4.5 m, the Road Structure
+# Ordinance) and a margin. With the decks at their measured height (CW_GROUND_REGION_W) the 6.15 m above dug streets
+# under them 0.5-1.4 m that clear them as they are (the Munakata bypass, 2026-12-20). Over rails: as elsewhere
+CW_HEADROOM_REGION_M = float(os.environ.get("BNE_CW_HEADROOM_REGION", "4.7"))
+CW_DIP_FREE_M = 110.0   # m from a solved crossing a dipped road's ceiling (dip_ceiling) opens from, gone by XS_FLOOR_M
+CW_DIP_FREE_R = 100.0
 CW_NONFAM_HI = False    # other roads' decks over a carriageway bound it: off (their decks rise over it as before; from their
                         # ends' ground a deck read low and dipped the Mitchell Freeway ~1 m under each street bridge)
 CW_MIN_SIN = 0.3        # two carriageways crossing at a flatter angle are not a grade separation (lines along each other)
@@ -805,6 +811,30 @@ def _xs_here(frame, pt):
         return False
     la, lo, _ = frame.enu_to_geodetic(np.array([float(pt[0])]), np.array([float(pt[1])]), 0.0)
     return _xs.on_at(float(np.asarray(la)[0]), float(np.asarray(lo)[0]))
+
+
+def _in_region(lat, lon):
+    """Is (lat, lon) in the solver's region itself (crossings.region: Japan), whether the solver is on elsewhere too."""
+    r = _xs.region()
+    return r is not None and bool(r(float(lat), float(lon)))
+
+
+def _cw_headroom(frame, pt):
+    """m a carriageway's deck clears a road under it at the frame ENU point pt, without its own depth. Pure in the
+    place."""
+    la, lo, _ = frame.enu_to_geodetic(np.array([float(pt[0])]), np.array([float(pt[1])]), 0.0)
+    return CW_HEADROOM_REGION_M if _in_region(np.asarray(la)[0], np.asarray(lo)[0]) else CW_HEADROOM_M
+
+
+def dip_ceiling(t, past, dq, region):
+    """The most a road dipped to height t under a solved deck stands at, past m beyond the deck's fill, dq m from the
+    crossing: rising at UNDER_GRADE, and ended at XS_FLOOR_M. region: steeper, and opening before its end: a street
+    climbing 7-8 % never came back to its ground under the 6 % line, and stepped 4.2 m where that ended (33.7960 N
+    130.5767 E, 2026-12-20). Pure."""
+    if not region:
+        return t + past * UNDER_GRADE
+    open_ = np.maximum(dq - CW_DIP_FREE_M, 0.0)
+    return t + past * UNDER_MAX_GRADE + open_ * open_ / CW_DIP_FREE_R
 
 
 def _cw_here(frame, pt):
@@ -4513,7 +4543,7 @@ class _Planner:
                 cands.append((i, float(s[j] + t[j] * (s[j + 1] - s[j])), deck - clear))
                 decks.append((deck, fixed))
                 cand_xs.append((bi, pt))
-                cand_cw.append(None if cz is None else deck - (CW_HEADROOM_M + roadsmod.deck_depth(
+                cand_cw.append(None if cz is None else deck - (_cw_headroom(self.frame, pt) + roadsmod.deck_depth(
                     roadsmod.geom_span([b])) + ROAD_LIFT))
         if not cands:
             return
@@ -4622,6 +4652,9 @@ class _Planner:
             z0 = np.asarray(p.z, f64)
             z1 = z0 + offset
             if xs_floor:
+                floor_la, floor_lo, _ = self.frame.enu_to_geodetic(np.array([f_[0][0] for f_ in xs_floor]),
+                                                                   np.array([f_[0][1] for f_ in xs_floor]), 0.0)
+                floor_in = [_in_region(a_, b_) for a_, b_ in zip(np.asarray(floor_la), np.asarray(floor_lo))]
                 # (crossings.ON: a solved crossing's target is a height, not a depth: the dip, made as a depth from the
                 # road's ground there, went on 1.5 m under it where the plan beside lidar's fill was already lower,
                 # Wezep's street 10 m from the A28. Nothing near one goes under it, nor over its own height)
@@ -4632,7 +4665,7 @@ class _Planner:
                 # side by side was held at the slip road's target, 1.3 m over the motorway's, and the motorway's deck
                 # humped over it, Perth's Mitchell Freeway at Roe Street, the user 2026-11-01)
                 low_t = np.full(len(z1), np.inf)
-                for q, t, qfids, reach in xs_floor:
+                for (q, t, qfids, reach), in_r in zip(xs_floor, floor_in):
                     dq = dnp.hypot(xy[:, 0] - q[0], xy[:, 1] - q[1])
                     if dq.min() > XS_FLOOR_M:
                         continue
@@ -4640,7 +4673,7 @@ class _Planner:
                         # (and the parts continuing it, of its class: a dual carriageway's halves past the deck. Not on
                         # coarse elevation: there the dip stays as deep as fits on its street's run, #655's rather a
                         # lower bridge than a sunken neighbourhood; held at the solve's target it went on 8 m deep)
-                        cap = t + np.maximum(dq - reach, 0.0) * UNDER_GRADE
+                        cap = dip_ceiling(t, np.maximum(dq - reach, 0.0), dq, in_r)
                         z1 = np.where(dq <= XS_FLOOR_M, np.minimum(z1, np.maximum(cap, np.minimum(z0, t))), z1)
                     low_t = np.where(dq <= XS_FLOOR_M, np.minimum(low_t, t), low_t)
                 z1 = np.where(np.isfinite(low_t), np.maximum(z1, np.minimum(z0, low_t)), z1)
@@ -4907,7 +4940,7 @@ class _Planner:
             else:
                 t = raw.copy()
             mid = len(s) // 2
-            gw = CW_GROUND_REGION_W if _xs.on_at(float(la[mid]), float(lo[mid])) else _cw.GROUND_W
+            gw = CW_GROUND_REGION_W if _in_region(la[mid], lo[mid]) else _cw.GROUND_W
             w = _cw.weights(st_, fe) * gw
             if w_t is not None:
                 w = np.minimum(w, w_t * gw)
@@ -5004,7 +5037,8 @@ class _Planner:
                         if tl is None or tl >= seatiles.SEA_E + _xs.LOW_M:
                             continue
                         j = nearest(n, i, q)
-                        data[n]["lo"][j] = max(data[n]["lo"][j], tl + clear)
+                        data[n]["lo"][j] = max(data[n]["lo"][j], tl + clear - CW_HEADROOM_M +
+                                               _cw_headroom(self.frame, q))
                 if not p_[2] and nonfam and CW_NONFAM_HI:
                     for c in roadsmod._crossings(nonfam, [p_[1]]):
                         b = nonfam[c[0]]
@@ -5222,7 +5256,7 @@ class _Planner:
         na, ia, nb, ib, q, sin, ua = x
         pa, pb = chains[na][0][ia], chains[nb][0][ib]
         (nu, iu, pu), (nl, il, pl_) = ((na, ia, pa), (nb, ib, pb)) if a_up else ((nb, ib, pb), (na, ia, pa))
-        clear = CW_HEADROOM_M + roadsmod.deck_depth(roadsmod.geom_span([pu[1]])) + ROAD_LIFT
+        clear = _cw_headroom(self.frame, q) + roadsmod.deck_depth(roadsmod.geom_span([pu[1]])) + ROAD_LIFT
         if _cw_tun(pl_):
             clear = max(clear, CW_TUNNEL_CLEAR_M)
         wide = _cw_half(pa) + _cw_half(pb)
