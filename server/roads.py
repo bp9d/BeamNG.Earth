@@ -963,25 +963,6 @@ def _skew_portals(feats, idx, rows):
     return out
 
 
-def joins_family(feats, i):
-    """Does road i of feats meet a motorway or trunk family road of feats end to end (JOIN_FAMILY_M)? Pure."""
-    got = feats.__dict__.get("_family_ends")
-    if got is None:
-        specs = _road_specs_kept(feats)
-        pts = [r[[0, -1]] for r in (_single_ring(feats, j) for j in range(len(feats)) if _family_spec(specs[j]))
-               if r is not None]
-        got = feats.__dict__["_family_ends"] = np.concatenate(pts) if pts else np.zeros((0, 2))
-    ring = _single_ring(feats, i)
-    if ring is None or not len(got):
-        return False
-    c = 111320.0 * dmath.cos(math.radians(float(ring[0, 1])))
-    d = (ring[[0, -1]][:, None, :] - got[None]) * [c, 111320.0]
-    return bool((dnp.hypot(d[..., 0], d[..., 1]) <= JOIN_FAMILY_M).any())
-
-
-JOIN_FAMILY_M = 1.0
-
-
 def cut_ground(ring, ranges):
     """ring's pieces outside its off-ground ranges (sorted (a, b, kind)). Pure."""
     at, out = 0.0, []

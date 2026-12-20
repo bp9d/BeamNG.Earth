@@ -216,22 +216,76 @@ class MouthLidTest(unittest.TestCase):
         self.assertEqual(self.run_(116, z=74.0), [])                    # (no room over the tube)
 
 
-class RampRankTest(unittest.TestCase):
-    def test_one_way_street_onto_a_bypass(self):
+class OwnSurfaceTest(unittest.TestCase):
+    """ownsurface.py: a lower road eases onto a higher one where they meet, not where it passes beside it."""
+
+    @staticmethod
+    def plan(xy, z, rank, rid):
         import grading
-        from types import SimpleNamespace as NS
-        spec = lambda **k: NS(**dict(dict(cls="unclassified", link=False, oneway=True), **k))    # noqa: E731
-        p = grading._Planner.__new__(grading._Planner)
-        feats = NS(index=lambda f: {"a": 0, "b": 1}.get(f, -1))
-        rows = [("a", spec()), ("a:1", spec()), ("b", spec()), ("a", spec(oneway=False)), ("a", spec(cls="residential"))]
-        plans = [(f, NS(rank=108)) for f, _s in rows]
-        old = roads.home_copy, roads.joins_family
-        try:
-            roads.home_copy, roads.joins_family = lambda f, i: None, lambda f, i: i == 0
-            p._ramp_ranks(feats, plans, [s for _f, s in rows])
-        finally:
-            roads.home_copy, roads.joins_family = old
-        self.assertEqual([q.rank for _f, q in plans], [112, 112, 108, 108, 108])
+        p = grading.Plan(np.array(xy, float), np.array(z, float), 5.0, road_half=3.5)
+        p.rank, p.rid = rank, rid
+        return p
+
+    def test_passing_beside_keeps_its_own(self):
+        import ownsurface
+        f = ownsurface.Field([self.plan([(-100, 0), (100, 0)], [0, 0], 112, 0),
+                              self.plan([(-100, 8), (100, 8)], [3, 3], 108, 1)])
+        np.testing.assert_array_equal(f.weight(np.array([-50.0, 0.0, 50.0]), np.array([8.0, 6.0, 4.0])), 0.0)
+
+    def test_the_mouth_eases_and_the_rest_does_not(self):
+        import ownsurface
+        f = ownsurface.Field([self.plan([(-100, 0), (100, 0)], [0, 0], 112, 0),
+                              self.plan([(0, 0), (0, 100)], [0, 8], 108, 1)])
+        w = f.weight(np.array([0.0, 0.0, np.nan]), np.array([7.0, 80.0, 0.0]))
+        self.assertGreater(w[0], 0.95)
+        self.assertEqual(w[1], 0.0)
+        self.assertEqual(w[2], 0.0)
+
+    def test_a_point_does_not_depend_on_the_others(self):
+        import ownsurface
+        f = ownsurface.Field([self.plan([(-100, 0), (100, 0)], [0, 0], 112, 0),
+                              self.plan([(0, 0), (0, 100)], [0, 8], 108, 1)])
+        x, y = np.linspace(-30, 30, 50), np.linspace(0, 60, 50)
+        one = np.concatenate([f.weight(x[i:i + 1], y[i:i + 1]) for i in range(50)])
+        np.testing.assert_array_equal(f.weight(x, y), one)
+
+
+class MouthCurveTest(unittest.TestCase):
+    """mouthprofile.py: a side road leaves the through road's surface as one smooth curve."""
+
+    def town(self, side_xy=((0, 0), (0, 100)), rank=106):
+        plan = OwnSurfaceTest.plan
+        return [("a", plan([(-100, 0), (0, 0), (100, 0)], [-5, 0, 5], 106, 0)),       # through, climbing 5 % east
+                ("b", plan(side_xy, [0, 10], rank, 1))]                               # ending on it, climbing 10 %
+
+    def test_solve_keeps_a_straight_line(self):
+        import mouthprofile
+        z = np.linspace(0, 3, 33)[None]
+        np.testing.assert_allclose(mouthprofile.solve(np.ones((1, 33)), z, np.array([1.5]), 600.0), z, atol=1e-9)
+
+    def test_the_mouth_lies_on_the_through_road(self):
+        import grading
+        import mouthprofile
+        plans = self.town()
+        self.assertEqual(mouthprofile.apply(plans, grading._replan), 1)
+        p = plans[1][1]
+        at = np.arange(0.0, 100.0, 2.0)
+        z = np.interp(at, p.xy[:, 1], p.z)
+        self.assertLess(np.abs(z[at <= 5.0]).max(), 0.02)                     # flat across its core
+        self.assertLess(np.abs(np.diff(z, 2)).max(), 0.10)                    # (the kink it was: 0.2 and more)
+        np.testing.assert_allclose(z[at >= 50.0], 0.1 * at[at >= 50.0], atol=1e-6)      # its own past the window
+        self.assertAlmostEqual(float(p.bank[0]), -0.05, places=3)             # (its left is west: 5 % down)
+        self.assertAlmostEqual(float(p.bank[-1]), 0.0)
+        np.testing.assert_array_equal(plans[0][1].z, [-5, 0, 5])              # the through road stays
+
+    def test_left_alone(self):
+        import grading
+        import mouthprofile
+        self.assertEqual(mouthprofile.apply(self.town(rank=112), grading._replan), 0)   # higher than the through road
+        self.assertEqual(mouthprofile.apply(self.town(side_xy=((0, 0), (100, 15))), grading._replan), 0)    # a merge
+        plans = self.town()
+        plans[1][1].abut = (True, False)                                                # a bridge's end
+        self.assertEqual(mouthprofile.apply(plans, grading._replan), 0)
 
 
 if __name__ == "__main__":

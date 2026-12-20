@@ -647,6 +647,8 @@ UNDER_ANY_ON = os.environ.get("BNE_UNDERPASS_ANY", "on") != "off"
 import crossings as _xs
 import structures as _st
 import carriageways as _cw
+import mouthprofile
+import ownsurface
 CW_SWITCH = os.environ.get("BNE_CARRIAGEWAYS", "on") != "off"
 CW_ON = _xs.ON and CW_SWITCH            # carriageways.py: a motorway's roads and decks as one profile (with BNE_INTERCHANGE)
 # (japan/profile) a carriageway's tunnels are links of its chains: the roads, the decks and the tunnels' floors one
@@ -685,12 +687,6 @@ CW_MOUTH_LID = os.environ.get("BNE_CW_MOUTH_LID", "on") != "off"
 CW_MOUTH_LID_IN_M = 7.0     # m inside the portal it begins (past the mouth's plan and its hole)
 CW_MOUTH_LID_SIDE_M = 1.0   # m past the tube's walls either side
 CW_MOUTH_LID_OVER_M = 5.5   # m over the tube's floor at least (the lowest tube of a major road, its soil)
-# (japan/profile) a one-way street that joins a motorway or trunk family road (the map's unclassified or tertiary slip
-# road onto a bypass) takes a secondary road's rank in the ground blend: as a street it gave way to the prefectural road
-# beside it, 3 m lower, and the ground fell 1.2-2 m across its 6 m of lane (Munakata, 33.79686 N 130.57712 E, the user
-# 2026-12-20). Where the carriageways are solved. BNE_CW_RAMP_RANK=off: none
-CW_RAMP_RANK = os.environ.get("BNE_CW_RAMP_RANK", "on") != "off"
-CW_RAMP_CLASSES = ("unclassified", "tertiary")
 CW_MOUTH_OUT_STEP_M = 2.0   # m between the samples
 CW_MOUTH_OUT_UNDER_M = 0.5  # m the ground falls under the floor's line where the run stops (the deck's span begins)
 CW_MOUTH_OUT_OVER_M = 0.3   # m some sample's ground stands over the line at least (else the half width alone)
@@ -3191,9 +3187,6 @@ class _Planner:
             if _cw_any() and plans:
                 try:
                     self._apply_carriageways(plans, pspecs)
-                    b = key.bounds()
-                    if CW_RAMP_RANK and _xs.on_at((b[1] + b[3]) / 2, (b[0] + b[2]) / 2):
-                        self._ramp_ranks(feats, plans, pspecs)
                 except Exception as e:      # as they were rather than no grading
                     _caught(e)
                     log.debug("grading: carriageways of %s: %s: %s", key, type(e).__name__, e)
@@ -3269,6 +3262,14 @@ class _Planner:
                 except Exception as e:      # the plans as the passes left them rather than no grading
                     _caught(e)
                     log.debug("grading: structure ends of %s: %s: %s", key, type(e).__name__, e)
+            if mouthprofile.ON and _cw_any() and plans:
+                try:            # (japan/profile) the side roads' ends as one curve from the through road's surface
+                    b = key.bounds()
+                    if _xs.on_at((b[1] + b[3]) / 2, (b[0] + b[2]) / 2):
+                        mouthprofile.apply(plans, _replan)
+                except Exception as e:      # the plans as snapped rather than no grading
+                    _caught(e)
+                    log.warning("grading: side roads' mouths of %s: %s: %s", key, type(e).__name__, e)
             if plans:
                 try:            # a pass road's widened hairpins (roads.HAIRPIN_*): its core wider round each
                     hairpin_cores(plans, pspecs, self.frame)
@@ -7905,26 +7906,6 @@ class _Planner:
                 out.append((fid + TUNNEL_TAG + ("l0" if at_start else "l1"), p))
         return out
 
-    def _ramp_ranks(self, feats, plans, specs):
-        """(CW_RAMP_RANK) the plans of the cell's one-way CW_RAMP_CLASSES roads that meet a motorway or trunk family road
-        end to end given a secondary road's grade rank, in place, where the carriageways are solved. Told by the road's
-        home copy (roads.home_copy): the same in every cell it crosses."""
-        rank = GRADE_RANK_BUILT + 2 * JUNCTION_RANK["secondary"]
-        memo = {}
-        for (fid, p), sp in zip(plans, specs):
-            if sp is None or sp.link or not sp.oneway or sp.cls not in CW_RAMP_CLASSES \
-                    or not GRADE_RANK_BUILT <= getattr(p, "rank", GRADE_RANK_NONE) < rank:
-                continue
-            key = str(fid).split(":")[0]
-            if key not in memo:
-                memo[key] = False
-                i = feats.index(key)
-                if i >= 0:
-                    got = roadsmod.home_copy(feats, i) or (feats, i)
-                    memo[key] = roadsmod.joins_family(*got)
-            if memo[key]:
-                p.rank = rank
-
     def _mouth_outs(self, secs, portals=None):
         """(fid, Plan) of the ground under a deck that runs on into a covered section's portal (CW_MOUTH_OUT): out of
         the portal along the floor's line (its last MOUTH_PLAN_M, straight on at its grade), while each sample lies on
@@ -8128,6 +8109,8 @@ class _Planner:
             lo0, la0, lo1, la1 = (float(v) for v in mapcells.CellKey(*sorted(keys, key=str)[0]).bounds())
             if CW_ON or _xs.on_at((la0 + la1) / 2, (lo0 + lo1) / 2):
                 pack.rank_height_fade = CW_RANK_HEIGHT_FADE_M
+                if ownsurface.ON:       # (a road passing beside a higher one keeps its own surface, ownsurface.py)
+                    pack.own = ownsurface.Field(plans)
         out = (plans, pack)
         with self.lock:
             stages = self.__dict__.get("_road_stages", {})
@@ -9647,6 +9630,34 @@ def _walls_rays(walls, p, d, reach):
 
 
 def _grade_points_today(px, py, base, pack, lift, out, box=None):
+    """_grade_points_fade, where the plan set says so (pack.own, ownsurface.Field) with the lower roads' ease onto the
+    higher ones only at their mouths: graded without it, and again with it at the points it has a share at (over the whole
+    call's bounds: each point's height its own whatever others a call holds)."""
+    own = getattr(pack, "own", None)
+    if own is None:
+        return _grade_points_fade(px, py, base, pack, lift, out, box, RANK_SIDE_FADE_M)
+    w = own.weight(px, py)
+    if box is None:
+        box = (px.min(), py.min(), px.max(), py.max())
+    free = np.asarray(_grade_points_fade(px, py, base, pack, lift, out, box, ownsurface.FREE_FADE_M), np.float64)
+    take = w > 0.0
+    if not take.any():
+        return free
+    need = take.copy()
+    for c in (px, py):
+        if not np.isnan(c).all():
+            take[np.nanargmin(c)] = take[np.nanargmax(c)] = True
+    idx = np.flatnonzero(take)
+    eased = np.asarray(_grade_points_fade(px[idx], py[idx], base[idx], pack, lift, base[idx].copy(), box,
+                                          RANK_SIDE_FADE_M), np.float64)
+    res = free.copy()
+    sub = need[idx]
+    at = idx[sub]
+    res[at] = free[at] + w[at] * (eased[sub] - free[at])
+    return res
+
+
+def _grade_points_fade(px, py, base, pack, lift, out, box, fade):
     """grade_points without the vanilla slopes (gradebins.rs). box: the (x0, y0, x1, y1) the plans are chosen by (their
     boxes meeting it; default the points'): a call's subset graded as the whole call grades it."""
     import fast
@@ -9663,7 +9674,7 @@ def _grade_points_today(px, py, base, pack, lift, out, box=None):
             pack.lk, float(EXTRAP_M), float(lift), float(SLOPE_RUN), float(T_MIN), float(T_MAX), float(STEEP_RUN),
             float(STEEP_T_MIN), float(BLEND_R), float(BUCKET), float(WALL_CUT_M), float(WALL_T_M), float(WALL_FLAT_M),
             float(WALL_AHEAD_M), bool(SEP_ON), float(SEP_FROM_M), float(SEP_FULL_M), float(CORE_FADE_M),
-            float(SIDE_FADE_M), float(SHARP_STEP_M), float(YIELD_RAMP_M), float(RANK_SIDE_FADE_M),
+            float(SIDE_FADE_M), float(SHARP_STEP_M), float(YIELD_RAMP_M), float(fade),
             float(getattr(pack, "rank_height_fade", RANK_HEIGHT_FADE_M)), float(ABUT_UNDER_GRADE),
             np.ascontiguousarray(pack.abd, f64), keep,
             float(GRADE_BIN_M), getattr(pack, "width_delta", None))
@@ -9685,7 +9696,7 @@ def _grade_points_today(px, py, base, pack, lift, out, box=None):
                                  float(STEEP_T_MIN), float(BLEND_R), float(BUCKET),
                                  float(WALL_CUT_M), float(WALL_T_M), float(WALL_FLAT_M), float(WALL_AHEAD_M),
                                  bool(SEP_ON), float(SEP_FROM_M), float(SEP_FULL_M), float(CORE_FADE_M),
-                                 float(SIDE_FADE_M), float(SHARP_STEP_M), float(YIELD_RAMP_M), float(RANK_SIDE_FADE_M),
+                                 float(SIDE_FADE_M), float(SHARP_STEP_M), float(YIELD_RAMP_M), float(fade),
                                  float(getattr(pack, "rank_height_fade", RANK_HEIGHT_FADE_M)), float(ABUT_UNDER_GRADE),
                                  np.ascontiguousarray(ABD, f64), delta)
 
