@@ -9507,6 +9507,7 @@ class BridgeProfiles:
         else:
             required = [(c[0], c[1], z) if h is None else (c[0], c[1], z, signed_road_clear(h, depth))
                         for c, z, h in zip(cr, road_z, signs)]
+        required = self._measured_required(lines, required, gl, ground, depth)
         dd = self.__dict__.setdefault("depth", {}) if depth_out is None else depth_out
         for k in comp:
             dd[k] = DECK_FULL_DEPTH if depth is None else depth
@@ -9602,6 +9603,29 @@ class BridgeProfiles:
                 req_out["rail_crossings"] = (len(cr), rl, rcr, fast_crossing_ground(lines, rl),
                                              [k[0] for k, lines_ in ground.items() if k[1] == "r" for _ in lines_])
         return out
+
+    def _measured_required(self, lines, required, gl, ground, depth):
+        """(japan/profile) _solve's clearances over the roads under a chain whose ends' ground measures its deck
+        (crossings.measured_line): no more than it stands over them there."""
+        import crossings as xs
+        if not required or not xs.MEASURED_ENDS or xs.region() is None or self.frame is None:
+            return required
+        la, lo, _ = self.frame.enu_to_geodetic(*np.asarray(lines[0], np.float64)[:1, :2].T, 0.0)
+        if not xs.in_region(np.asarray(la)[0], np.asarray(lo)[0]):
+            return required
+        f = xs.measured_line(lines, self._ground)
+        if f is None:
+            return required
+        cr = _crossings(lines, gl)
+        gcls = self.__dict__.get("_gcls", {})
+        gk = [gcls.get(k) for k, v in ground.items() if k[1] == "g" for _g in v]
+        sep = f(np.array([c[2] for c in cr], np.float64)) - np.array([r[2] for r in required], np.float64)
+        if not all(xs.measured_ok(float(h), gk[g] if g < len(gk) else None)
+                   for h, g in zip(sep, fast_crossing_ground(lines, gl))):
+            return required
+        full = deck_road_clear(depth)
+        return [(r[0], r[1], r[2], min(float(r[3]) if len(r) > 3 and r[3] is not None else full, max(float(h), 0.0)))
+                for r, h in zip(required, sep)]
 
     def _raw_solve(self, comp, pool, ground):
         """BNE_DECK_STRUCT=shadow (RS S2b, in structures' background writer): the chain's profile WITHOUT the pairwise

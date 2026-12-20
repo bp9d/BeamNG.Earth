@@ -343,5 +343,121 @@ class RegionOnlyTest(unittest.TestCase):
             self.assertEqual(at(-31.9, 115.9), grading.CW_HEADROOM_M)
 
 
+class LoosenTest(unittest.TestCase):
+    """grading._cw_loosen: a level that cannot be met takes the chains holding it up with it, then loosens its limits."""
+
+    def data(self, n, lo_at=None, lo=0.0):
+        import carriageways as cw
+        x = np.arange(0.0, n * cw.STEP_M, cw.STEP_M)
+        g, k = cw.limits("trunk")
+        d = dict(t=np.zeros(len(x)), w=np.ones(len(x)), grade=g, K=k, lo=np.full(len(x), -np.inf),
+                 hi=np.full(len(x), np.inf))
+        if lo_at is not None:
+            d["lo"][lo_at] = lo
+        return d
+
+    def level(self, data):
+        # chain 0 (level 1): a deck 8 m up at its far end, its first sample held at 0 as chain 1 (level 0) was solved
+        d0 = dict(data[0], lo=data[0]["lo"].copy(), hi=data[0]["hi"].copy())
+        d0["lo"][0] = d0["hi"][0] = 0.0
+        return [0], [d0], []
+
+    def test_promotes_the_chain_that_holds_it_then_loosens(self):
+        import carriageways as cw
+        import grading
+        data = [self.data(16, 15, 8.0), self.data(16), self.data(16)]
+        level = self.level(data)
+        with self.assertRaises(cw.SolveFailure):
+            cw.solve(level[1], [])
+        stage = [1, 0, 0]
+        self.assertTrue(grading._cw_loosen(level, stage, [(0, 0, 1, 15, "eq", 0.0)], [], data))
+        self.assertEqual(stage, [1, 1, 0])              # (chain 2 holds nothing of it)
+        g = data[0]["grade"]
+        self.assertTrue(grading._cw_loosen(level, stage, [(0, 0, 1, 15, "eq", 0.0)], [], data))
+        self.assertAlmostEqual(data[0]["grade"], g * grading.CW_LOOSEN_BY)
+        self.assertEqual(data[2]["grade"], g)
+
+    def test_a_level_that_solves_is_left(self):
+        import grading
+        data = [self.data(16)]
+        self.assertFalse(grading._cw_loosen(([0], data, []), [0], [], [], data))
+
+
+class MeasuredEndsTest(unittest.TestCase):
+    """crossings.measured_line: a short deck stands where the ground of its ends has it."""
+
+    def ground(self, pts):
+        return np.asarray(pts, np.float64).reshape(-1, 2)[:, 0] * 0.02 + 5.0        # 2 % up along x
+
+    def test_line_between_free_ends(self):
+        import crossings as xs
+        parts = [np.array([[0.0, 0.0], [40.0, 0.0]]), np.array([[40.0, 0.0], [90.0, 0.0]])]
+        f = xs.measured_line(parts, self.ground)
+        np.testing.assert_allclose(f([[0.0, 0.0], [40.0, 0.0], [90.0, 0.0]]), [5.0, 5.8, 6.8], atol=1e-2)
+
+    def test_none_for_a_long_viaduct_or_a_ring(self):
+        import crossings as xs
+        self.assertIsNone(xs.measured_line([np.array([[0.0, 0.0], [xs.MEASURED_MAX_M + 1.0, 0.0]])], self.ground))
+        ring = [np.array([[0.0, 0.0], [40.0, 0.0]]), np.array([[40.0, 0.0], [0.0, 0.0]])]
+        self.assertIsNone(xs.measured_line(ring, self.ground))
+
+    def test_clearance(self):
+        import crossings as xs
+        self.assertEqual(xs.measured_clear(0.4, 5.7, 1.0), 0.4)         # at grade: nothing
+        self.assertEqual(xs.measured_clear(2.0, 5.7, 1.0), 3.5)         # a low box: a car's headroom
+        self.assertEqual(xs.measured_clear(4.2, 5.7, 1.0), 4.2)         # as it is
+        self.assertEqual(xs.measured_clear(9.0, 5.7, 1.0), 5.7)
+        self.assertTrue(xs.measured_ok(1.5, "unclassified"))
+        self.assertFalse(xs.measured_ok(1.5, "trunk"))
+        self.assertFalse(xs.measured_ok(1.5, None, rail=True))
+
+
+class OpenCutTest(unittest.TestCase):
+    """grading.runs_clear_of: a tunnel lying open for want of cover does not cut the carriageway over it."""
+
+    def test_split_under_the_road(self):
+        import grading
+        cut = np.c_[np.zeros(26), np.arange(-50.0, 51.0, 4.0)]
+        road = (np.array([[-80.0, 0.0], [80.0, 0.0]]), 4.8)
+        runs = grading.runs_clear_of(cut, 4.0, [road])
+        self.assertEqual(len(runs), 2)
+        for a, b in runs:
+            self.assertGreater(np.abs(cut[a:b, 1]).min(), 4.8 + 4.0)
+        self.assertEqual((runs[0][0], runs[1][1]), (0, 26))
+
+    def test_whole_beside_it(self):
+        import grading
+        cut = np.c_[np.zeros(26), np.arange(-50.0, 51.0, 4.0)]
+        beside = (np.array([[6.0, -80.0], [6.0, 80.0]]), 4.8)       # (along it, not over it)
+        self.assertEqual(grading.runs_clear_of(cut, 4.0, [beside]), [(0, 26)])
+        self.assertEqual(grading.runs_clear_of(cut, 4.0, []), [(0, 26)])
+
+
+class DipStraightTest(unittest.TestCase):
+    """grading._road_fids: a dip goes on along its road, not up a lane doubling back to the bridge."""
+
+    def test_only_straight_on(self):
+        import grading
+        street = np.array([[0.0, -60.0], [0.0, 0.0], [0.0, 45.0]])
+        on = np.array([[0.0, 45.0], [0.0, 100.0]])
+        back = np.array([[0.0, 45.0], [-8.0, 40.0], [-10.0, 0.0]])
+        side = np.array([[0.0, 45.0], [40.0, 45.0]])
+        lines = [street, on, back, side]
+        gids = [("street", 0), ("on", 0), ("back", 0), ("side", 0)]
+        cls = ["unclassified"] * 4
+        at = np.array([0.0, 0.0])
+        self.assertEqual(grading._road_fids(0, lines, cls, gids), {"street", "on", "back", "side"})
+        self.assertEqual(grading._road_fids(0, lines, cls, gids, straight=at), {"street", "on"})
+
+    def test_not_back_round_a_stub(self):
+        import grading
+        street = np.array([[0.0, -60.0], [0.0, 45.0]])
+        stub = np.array([[0.0, 45.0], [-2.0, 52.0]])
+        back = np.array([[-2.0, 52.0], [-5.0, 62.0], [-9.0, 60.0], [-10.0, 0.0]])
+        gids = [("street", 0), ("stub", 0), ("back", 0)]
+        got = grading._road_fids(0, [street, stub, back], ["unclassified"] * 3, gids, straight=np.array([0.0, 0.0]))
+        self.assertEqual(got, {"street", "stub"})
+
+
 if __name__ == "__main__":
     unittest.main()
