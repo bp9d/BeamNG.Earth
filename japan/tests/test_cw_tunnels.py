@@ -288,5 +288,34 @@ class MouthCurveTest(unittest.TestCase):
         self.assertEqual(mouthprofile.apply(plans, grading._replan), 0)
 
 
+class GroundWeightTest(unittest.TestCase):
+    """CW_GROUND_REGION_W: a carriageway follows a long hill of the ground, and not its bumps."""
+
+    def solve(self, w, bump=0.0):
+        import carriageways as cw
+        x = np.arange(0.0, 1601.0, cw.STEP_M)
+        u = np.clip((x - 400.0) / 800.0, 0.0, 1.0)
+        t = 20.0 * u * u * (3.0 - 2.0 * u)              # 20 m up over 800 m: 3.75 % at the steepest
+        if bump:
+            t = t + np.where(np.abs(x - 200.0) < 10.0, bump, 0.0)
+        ws = np.full(len(x), float(w))
+        ws[[0, -1]] = cw.ANCHOR_W
+        g, k = cw.limits("trunk")
+        return t, cw.solve([dict(t=t, w=ws, grade=g, K=k)])[0]
+
+    def test_follows_the_hill(self):
+        import grading
+        t, z = self.solve(grading.CW_GROUND_REGION_W)
+        self.assertLess(np.abs(z - t).max(), 0.3)
+        t, z = self.solve(0.2)                          # (as it was: metres off)
+        self.assertGreater(np.abs(z - t).max(), 1.0)
+
+    def test_not_a_bump(self):
+        import grading
+        t, z = self.solve(grading.CW_GROUND_REGION_W, bump=1.0)
+        self.assertLess(z[:100].max(), 0.5)
+        self.assertLess(np.abs(np.diff(z, 2)).max(), 0.01 * 16.0 / 25.0 * 1.06)     # the class's curve limit
+
+
 if __name__ == "__main__":
     unittest.main()

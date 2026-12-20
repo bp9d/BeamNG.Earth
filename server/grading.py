@@ -666,6 +666,12 @@ CW_TUNNEL_TRUST_M = 12.0  # m from a portal over which the ground's weight rises
 CW_LINK_RANK = os.environ.get("BNE_CW_LINK_RANK", "on") != "off"
 CW_RANK_HEIGHT_FADE_M = 5.0  # m (with CW_LINK_RANK, where the carriageways are solved) RANK_HEIGHT_FADE_M's ease fades
                             # out over: 8 m pulled the link 7.3 m under Route 3 0.4 m up toward it at its portal
+# (japan/profile) the weight of a carriageway's ground (carriageways.GROUND_W) in the solver's region: the GSI's bare-earth
+# DTM has the roads' own surfaces in it, and at 0.2 a profile was too stiff to follow them (half of a rise 800 m long):
+# the Munakata bypass 3.5 m under its ground at the top of a 2 km slope and 2.7 m over it at the foot, its slip roads
+# meeting it in steps (33.7930 N 130.5714 E, 2026-12-20). The grade and curve limits hold as before.
+# BNE_CW_GROUND_REGION=0.2: as before
+CW_GROUND_REGION_W = float(os.environ.get("BNE_CW_GROUND_REGION", "5"))
 CW_TUNNEL_ANCHOR_M = 150.0  # m out of a portal its road's first ground (TRUST_M / 2 or more off a deck's end too) is looked for
 # (japan/profile) a deck that runs on into a portal (the bridge ends at the mouth): nothing graded the ground under it,
 # and where the hill rises toward the portal it stood through the deck, a wall across the road in front of the mouth
@@ -4900,9 +4906,11 @@ class _Planner:
                 t = smooth_profile(median_profile(t, _cw.STEP_M, MEDIAN_M), _cw.STEP_M, SIGMA_MAJOR_M)
             else:
                 t = raw.copy()
-            w = _cw.weights(st_, fe) * _cw.GROUND_W
+            mid = len(s) // 2
+            gw = CW_GROUND_REGION_W if _xs.on_at(float(la[mid]), float(lo[mid])) else _cw.GROUND_W
+            w = _cw.weights(st_, fe) * gw
             if w_t is not None:
-                w = np.minimum(w, w_t * _cw.GROUND_W)
+                w = np.minimum(w, w_t * gw)
             # (its ends, where it meets the rest of the network, on their ground: unless on a bridge, a joint of decks,
             # or in a tunnel)
             for e in (0, len(w) - 1):
