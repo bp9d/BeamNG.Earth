@@ -906,7 +906,16 @@ def _skew_region(feats):
     """Are the portals of feats' cell moved by _skew_portals (its middle where the carriageways are solved)?"""
     if not SKEW_PORTAL_ON:
         return False
-    b = _cell_bounds(feats)
+    # (read without _cell_bounds' memo: a layer holding it is refused by roadlayercache.encode, and Japan's layers read
+    # here first went unkept, test_decisions IslandLookupTest on 1.11.5)
+    b = feats.__dict__.get("_bnge_cell_bounds")
+    me = feats.__dict__.get("_bnge_cell")
+    if b is None and me is not None:
+        import mapcells
+        try:
+            b = mapcells.CellKey(*(int(v) for v in str(me[0]).split("/"))).bounds()
+        except (TypeError, ValueError):
+            b = None
     if b is None:
         return False
     import crossings

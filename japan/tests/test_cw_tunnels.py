@@ -412,6 +412,16 @@ class MeasuredEndsTest(unittest.TestCase):
         self.assertFalse(xs.measured_ok(1.5, None, rail=True))
 
 
+class SkewRegionTest(unittest.TestCase):
+    def test_leaves_no_memo(self):
+        # (roadlayercache.encode refuses a layer with state it does not know: _cell_bounds' memo kept it off the disk)
+        from types import SimpleNamespace
+        feats = SimpleNamespace()
+        feats.__dict__["_bnge_cell"] = ("14/14139/6552", "roads")
+        roads._skew_region(feats)
+        self.assertNotIn("_bnge_cell_bounds", feats.__dict__)
+
+
 class OpenCutTest(unittest.TestCase):
     """grading.runs_clear_of: a tunnel lying open for want of cover does not cut the carriageway over it."""
 
