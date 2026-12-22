@@ -22,6 +22,7 @@
 -- home folders scrubbed out (also from report.json / hardware.json: report_saved). The saved window's "Send to the
 -- developers" opens reportsend's window: what is sent, with boxes to leave out the screenshot, the exact location and
 -- the logs; nothing is sent before its Send. Reports are private (never published); "Open GitHub issue page" stays.
+local imguifont = require('beamngEarth/imguifont')
 local i18n = require('beamngEarth/i18n')
 local M = {}
 M.dependencies = { 'ui_imgui' }
@@ -516,9 +517,7 @@ local function drawForm()
   im.End()
 end
 
-function M.onUpdate()
-  im = im or rawget(_G, 'ui_imgui')
-  if not im then return end
+local function drawAll()
   if toast and now() < toastUntil then
     im.SetNextWindowPos(im.ImVec2(20, 120), im.Cond_Always)
     if im.Begin('##bngeReportToast', nil, im.WindowFlags_NoDecoration + im.WindowFlags_AlwaysAutoResize
@@ -538,6 +537,11 @@ function M.onUpdate()
   drawSaved()
   if form then drawForm() end
   sender.draw(im)
+end
+
+function M.onUpdate()
+  im = im or rawget(_G, 'ui_imgui')
+  if im then imguifont.with(drawAll) end
 end
 
 -- The world server's answers about reports (core.lua passes them): report_status, report_context_done.

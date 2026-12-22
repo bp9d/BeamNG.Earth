@@ -3608,7 +3608,7 @@ local function onUpdate(dtReal, dtSim)
     if rb.wait <= 0 then
       finishRebase()
     else
-      drawUi(dtReal)
+      (M._imguifont or M._lazy('imguifont')).with(drawUi, dtReal)
       return -- positions are in neither frame for decisions this frame
     end
   end
@@ -3747,7 +3747,7 @@ local function onUpdate(dtReal, dtSim)
     M._deckGuardStep(dtReal, dtSim)
     t = mark('sky', t)
   end
-  drawUi(dtReal)
+  (M._imguifont or M._lazy('imguifont')).with(drawUi, dtReal)
   t = mark('draw', t)
   if not M._mpMarked then M._mpMarked = true; pcall(mpsession.setMark, mark, hitchClock) end
   updateBeamMP(dtReal)
