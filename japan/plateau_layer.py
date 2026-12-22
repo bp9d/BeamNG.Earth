@@ -29,6 +29,7 @@ replaces (the one whose centre is inside its outline, _match) the name, the fine
 materials, where PLATEAU has none. _usage, _structure and _year are kept as columns. Each rule has a switch (BNE_PLATEAU_USAGE, BNE_PLATEAU_INHERIT, BNE_PLATEAU_ROOFS = 0);
 rules_key() puts them in the cache key.
 """
+import copy
 import functools
 import gzip
 import hashlib
@@ -85,7 +86,7 @@ _COVER_CELL_M = 50.0        # m: the grid cell of the Overture-centre-in-PLATEAU
 USAGE_ON = os.environ.get("BNE_PLATEAU_USAGE", "1") != "0"      # usage -> class / subtype (_usage_class)
 INHERIT_ON = os.environ.get("BNE_PLATEAU_INHERIT", "1") != "0"  # what the replaced Overture building says (_inherit)
 ROOFS_ON = os.environ.get("BNE_PLATEAU_ROOFS", "1") != "0"      # structure -> roof_shape (_roofs)
-RULES = 1       # bump when a table, a share or the matching changes: cached tiles rebuild
+RULES = 2       # bump when a table, a share or the matching changes: cached tiles rebuild
 
 
 def rules_key():
@@ -102,7 +103,7 @@ USAGE_CLASS = {
     404: ("commercial", "commercial"),
     411: ("house", "residential"),
     412: ("apartments", "residential"),
-    413: ("retail", "commercial"),              # (a house with a shop)
+    413: ("retail", "commercial"),              # (a house with a shop: a shopfront under _roofs' pitched roof)
     414: ("apartments", "residential"),
     415: ("house", "residential"),
     421: ("government", "civic"),
@@ -113,14 +114,16 @@ USAGE_CLASS = {
     452: ("industrial", "industrial"),
 }
 _LIGHT = (601, 605)         # uro:buildingStructureType: wood, light steel
-# ... of these: apartments of them are drawn as homes however large, and a house with a shop as a house (a shop class
-# would make its pitched roof flat)
-USAGE_CLASS_LIGHT = {412: ("residential", "residential"), 413: ("house", "residential")}
+# ... of these: apartments of them are drawn as homes however large
+USAGE_CLASS_LIGHT = {412: ("residential", "residential")}
 # Overture classes that say no more than PLATEAU's usage does: any other replaces it
 GENERIC_CLASSES = {"yes", "residential", "house", "detached", "apartments", "commercial", "retail", "office",
                    "industrial", "public", "civic"}
 _AREA_RATIO = (0.4, 2.5)    # Overture's area over PLATEAU's: the same building
 _SHED_RATIO = (0.6, 1.6)    # ... and nearer for a shed's or a greenhouse's class (a house would be drawn as one)
+
+_REPLACED_SHARE = 0.3       # an Overture building with its centre in no PLATEAU outline goes only this much covered by them
+_SAMPLES = 10               # ... read at this many points across its box each way
 
 # The share of flat roofs by uro:buildingStructureType: (under ROOF_LARGE_M2, from it). Measured on Kanazawa's LOD2
 # roofs, rounded (PLATEAU_ATTRS_DESIGN.md §2.4); the pitched rest ROOF_HIPPED hipped, else gabled.
@@ -415,6 +418,105 @@ def _inherit(feats, existing, match, frame):
         feats.attrs[k] = mapgeom.text_column(v)
 
 
+def _uncovered(existing, feats, covered, frame, cell=_COVER_CELL_M):
+    """covered (_covered: by a PLATEAU building's box) without the Overture buildings PLATEAU has nothing for: the
+    centre in no outline and under _REPLACED_SHARE of the area on any (beside an L-shaped or a slanting block: 38-117 a
+    cell in Fukuoka's, Kitakyushu's and Kanazawa's centres were dropped so, up to 1,300 m2, and left a gap)."""
+    out = covered.copy()
+    cx, cy = existing.outer_centres(frame)
+    grid, p_boxes = {}, feats.boxes(frame).tolist()
+    for j, (x0, y0, x1, y1) in enumerate(p_boxes):
+        if np.isfinite([x0, y0, x1, y1]).all():
+            for ix in range(int(x0 // cell), int(x1 // cell) + 1):
+                for iy in range(int(y0 // cell), int(y1 // cell) + 1):
+                    grid.setdefault((ix, iy), []).append(j)
+    xy, o_xy = feats.xy_in(frame).tolist(), existing.xy_in(frame).tolist()
+    rings = {}
+
+    def on_plateau(x, y):
+        for j in grid.get((int(x // cell), int(y // cell)), ()):
+            x0, y0, x1, y1 = p_boxes[j]
+            if x0 <= x <= x1 and y0 <= y <= y1:
+                if j not in rings:
+                    rings[j] = _outer_rings(feats, xy, j)
+                if any(_inside(x, y, r) for r in rings[j]):
+                    return True
+        return False
+
+    boxes = existing.boxes(frame).tolist()
+    for i in np.flatnonzero(covered).tolist():
+        if on_plateau(float(cx[i]), float(cy[i])):
+            continue
+        own = _outer_rings(existing, o_xy, i)
+        x0, y0, x1, y1 = boxes[i]
+        at = [((k + 0.5) / _SAMPLES) for k in range(_SAMPLES)]
+        pts = [(x0 + u * (x1 - x0), y0 + v * (y1 - y0)) for u in at for v in at]
+        pts = [p for p in pts if any(_inside(p[0], p[1], r) for r in own)]
+        if pts and sum(on_plateau(*p) for p in pts) < _REPLACED_SHARE * len(pts):
+            out[i] = False
+    return out
+
+
+def _detailed(existing, feats, geojson, match, frame):
+    """(rows, domes): {Overture row: PLATEAU row} of the buildings Overture maps in parts (has_parts) and PLATEAU as one
+    outline with no parts of its own. rows: Overture's stays, with its parts (its id is what they name), in place of
+    PLATEAU's. (Where PLATEAU has an outline for each part, most of them, PLATEAU's stay.) domes: a mapped dome, whose
+    parts would be drawn flat: PLATEAU's stays on Overture's outline (Fukuoka's dome was a 65,000 m2 block 85 m high,
+    its terrace included)."""
+    import buildings            # (lazy, as in _inherit)
+    rows, domes = {}, {}
+    has = existing.attrs.get("has_parts")
+    if has is None or not np.any(has):
+        return rows, domes
+    with_parts = {str(f.get("properties", {}).get("id", "")) for f in geojson.get("features", ())
+                  if f.get("properties", {}).get("parts")}
+    px, py = feats.outer_centres(frame)
+    boxes, o_xy = existing.boxes(frame).tolist(), existing.xy_in(frame).tolist()
+    for i in np.flatnonzero(has).tolist():
+        js = np.flatnonzero(match == i).tolist()
+        if len(js) != 1 or str(feats.attrs["src_record"][js[0]]) in with_parts:
+            continue
+        if str(existing.attrs["roof_shape"][i] if "roof_shape" in existing.attrs else "").lower() in buildings.DOME_ROOFS:
+            domes[i] = js[0]
+            continue
+        x0, y0, x1, y1 = boxes[i]
+        own = _outer_rings(existing, o_xy, i)
+        near = np.flatnonzero((px >= x0) & (px <= x1) & (py >= y0) & (py <= y1)).tolist()
+        if [j for j in near if any(_inside(float(px[j]), float(py[j]), r) for r in own)] in ([], js):
+            rows[i] = js[0]
+    return rows, domes
+
+
+def _reshaped(feats, existing, domes):
+    """feats with the PLATEAU rows of domes ({Overture row: PLATEAU row}) on the Overture outlines."""
+    take = {j: i for i, j in domes.items()}
+    out = mapgeom.build(feats.layer, feats.ids, [
+        (existing.kind[take[j]], existing.parts(take[j])) if j in take else (feats.kind[j], feats.parts(j))
+        for j in range(len(feats))])
+    out.attrs.update(feats.attrs)
+    return out
+
+
+def _fill_from(kept, pairs, feats):
+    """A copy of the kept Overture buildings with what PLATEAU knows of some (pairs: [(row of kept, PLATEAU row)]) and
+    they do not say. Not num_floors: with a height over them the parts without one would be raised to it (tile_buildings' outline_h)."""
+    kept = copy.copy(kept)      # (_select gives the layer itself where every row stays)
+    kept.attrs = dict(kept.attrs)
+    text = ("class", "subtype", "name", "roof_shape", "roof_color", "facade_color")
+    for k in [k for k in text if k in kept.attrs]:
+        col = kept.attrs[k].tolist()
+        for i, j in pairs:
+            col[i] = col[i] or str(feats.attrs[k][j])
+        kept.attrs[k] = mapgeom.text_column(col)
+    if "height" in kept.attrs:
+        h = kept.attrs["height"].copy()
+        for i, j in pairs:
+            if not np.isfinite(h[i]) and feats.attrs["height"][j] > 0:
+                h[i] = feats.attrs["height"][j]
+        kept.attrs["height"] = h
+    return kept
+
+
 def _roll(key):
     """A number in [0, 1) of a string, the same in every process."""
     return int.from_bytes(hashlib.blake2b(key.encode(), digest_size=8).digest(), "big") / 2.0 ** 64
@@ -475,17 +577,32 @@ def load_and_merge_plateau_buildings(key, existing_feats, frame):
         if feats is None or len(feats) == 0:
             return existing_feats
         feats = feats.localize(frame)
-        kept = None
+        kept, detailed, domes, stay = None, {}, {}, None
         if existing_feats is not None and len(existing_feats):
             # keep the Overture buildings whose centre is not inside a PLATEAU footprint
             p_boxes = feats.boxes(frame)
             o_cx, o_cy = existing_feats.outer_centres(frame)
             covered = _covered(np.stack([o_cx, o_cy], 1), p_boxes)
             if INHERIT_ON:
-                _inherit(feats, existing_feats, _match(existing_feats, feats, frame), frame)
+                match = _match(existing_feats, feats, frame)
+                _inherit(feats, existing_feats, match, frame)
+                detailed, domes = _detailed(existing_feats, feats, geojson, match, frame)
+                covered = _uncovered(existing_feats, feats, covered, frame)
+                covered[list(detailed)] = False
+            stay = np.flatnonzero(~covered)
             kept = _select(existing_feats, ~covered)
         if ROOFS_ON:                        # (after _inherit: an Overture roof goes first)
             _roofs(feats, geojson, frame)
+        if detailed:
+            kept = _fill_from(kept, [(int(np.searchsorted(stay, i)), j) for i, j in detailed.items()], feats)
+        if domes:
+            feats = _reshaped(feats, existing_feats, domes)
+        if detailed:
+            drop = np.zeros(len(feats), bool)
+            drop[list(detailed.values())] = True
+            feats = _select(feats, ~drop)
+            if feats is None:
+                feats, kept = kept, None
         if kept is not None and len(kept):
             feats = mapgeom.concat(kept, feats)
         feats.__dict__["_plateau"] = True

@@ -165,8 +165,8 @@ class UsageTest(unittest.TestCase):
                 (403, None): ("hotel", "commercial"), (404, None): ("commercial", "commercial"),
                 (411, 601): ("house", "residential"), (412, 601): ("residential", "residential"),
                 (412, 605): ("residential", "residential"), (412, 603): ("apartments", "residential"),
-                (412, None): ("apartments", "residential"), (413, 601): ("house", "residential"),
-                (413, 605): ("house", "residential"), (413, 604): ("retail", "commercial"),
+                (412, None): ("apartments", "residential"), (413, 601): ("retail", "commercial"),
+                (413, 605): ("retail", "commercial"), (413, 604): ("retail", "commercial"),
                 (414, 601): ("apartments", "residential"), (415, None): ("house", "residential"),
                 (421, None): ("government", "civic"), (422, None): ("", "civic"),
                 (431, None): ("warehouse", "industrial"), (441, None): ("industrial", "industrial"),
@@ -287,6 +287,57 @@ class SwitchTest(_MergeCase):
                     self.switch(USAGE_ON=u, INHERIT_ON=i, ROOFS_ON=r)
                     keys.add(plateau_layer.rules_key())
         self.assertEqual(len(keys), 8)
+
+
+class DetailedTest(_MergeCase):
+    """Overture buildings that stay: those PLATEAU has nothing for, and those mapped in parts."""
+
+    def _with_parts(self, *buildings):
+        f = _overture(*buildings)
+        f.attrs["has_parts"] = np.array([bool(a.get("has_parts")) for _, a in buildings])
+        return f
+
+    def test_beside_an_l_shaped_block(self):
+        block = [[LON + x * _DLON, LAT + y * _DLAT] for x, y in
+                 ((0, 0), (60, 0), (60, 10), (10, 10), (10, 60), (0, 60), (0, 0))]
+        there = _overture((_ring(25, 25, 20, 20), {"name": "in the corner"}), (_ring(2, 2, 6, 40), {"name": "on it"}))
+        out = self.merge(_gj(({"id": "a", "usage": 402}, block)), there)
+        self.assertEqual([str(i) for i in out.ids], ["o00000", "~a"])
+        self.switch(INHERIT_ON=False)
+        self.assertEqual([str(i) for i in self.merge(_gj(({"id": "a"}, block)), there).ids], ["~a"])
+
+    def test_parts_stay_where_plateau_has_one_outline(self):
+        there = self._with_parts((_ring(0, 0, 20, 20), {"has_parts": True, "name": "n"}))
+        out = self.merge(_gj(({"id": "a", "height": 28.0, "usage": 412, "structure": 603}, _ring(0, 0, 20, 19)),
+                             ({"id": "b"}, _ring(50, 0, 9, 9))), there)
+        self.assertEqual([str(i) for i in out.ids], ["o00000", "~b"])
+        self.assertEqual((str(out.attrs["class"][0]), float(out.attrs["height"][0])), ("apartments", 28.0))
+        self.assertTrue(np.isnan(there.attrs["height"][0]))         # (the Overture layer itself untouched)
+        only = self.merge(_gj(({"id": "a", "height": 28.0}, _ring(0, 0, 20, 19))), there)
+        self.assertEqual([str(i) for i in only.ids], ["o00000"])
+
+    def test_plateau_stays_where_it_has_the_parts(self):
+        there = self._with_parts((_ring(0, 0, 20, 20), {"has_parts": True}))
+        two = self.merge(_gj(({"id": "a"}, _ring(0, 0, 14, 20)), ({"id": "b"}, _ring(14, 0, 6, 20))), there)
+        self.assertEqual([str(i) for i in two.ids], ["~a", "~b"])
+        own = self.merge(_gj(({"id": "a", "parts": [{"c": _ring(0, 0, 9, 20), "h": 9.0}]}, _ring(0, 0, 20, 20))), there)
+        self.assertEqual([str(i) for i in own.ids], ["~a"])
+
+    def test_a_dome_on_its_own_outline(self):
+        there = self._with_parts((_ring(0, 0, 200, 200), {"has_parts": True, "roof_shape": "dome", "roof_height": 41.0,
+                                                          "class": "stadium"}))
+        out = self.merge(_gj(({"id": "a", "height": 84.8}, _ring(-20, -20, 260, 240))), there)
+        self.assertEqual([str(i) for i in out.ids], ["~a"])
+        r = self.row(out, "a")
+        self.assertEqual((r["class"], r["roof_shape"], r["roof_height"]), ("stadium", "dome", 41.0))
+        x0, y0, x1, y1 = out.localize(_FRAME).boxes(_FRAME)[0]
+        self.assertAlmostEqual(float(x1 - x0), 200.0, delta=1.0)
+        import buildings
+        t = np.linspace(0, 2 * np.pi, 41)[:-1]
+        ring = np.stack([108 * np.cos(t), 108 * np.sin(t)], 1)
+        at = {"class": "stadium", "height": 84.0, "roof_shape": "dome", "roof_height": 41.0}
+        self.assertEqual(buildings.plan(ring, dict(at, height_src="PLATEAU"), lat=33.6, lon=130.4).roof, "dome")
+        self.assertEqual(buildings.plan(ring, dict(at, height_src="OpenStreetMap"), lat=33.6, lon=130.4).roof, "flat")
 
 
 class RoofShapeTest(_MergeCase):

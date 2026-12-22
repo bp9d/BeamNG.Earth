@@ -1417,7 +1417,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     mapped_hf = (roof == roof_given and roof in HF_FORMS and len(ring) <= HF_MAX_VERTS and hw >= 0.5
                  and (roof == "skillion" or mapped_roof_h(roof, attrs.get("roof_height")) is not None))
     if roof in DOME_ROOFS:
-        if hw < DOME_MIN_HW or hw > DOME_MAX_HW:
+        if hw < DOME_MIN_HW or hw > (DOME_SURVEYED_HW if attrs.get("height_src") == "PLATEAU" else DOME_MAX_HW):
             roof = "flat"
     elif roof != "flat" and (shw < 2.0 or shw > (18.0 if barn else 20.0 if church else 14.0)) \
             and not (holed and roof in SKEL_FORMS) and not mapped_hf:
@@ -2526,6 +2526,7 @@ def tank_rows(items, x0, y0):
 DOME_ROOFS = ("dome", "onion")
 DOME_RISE = {"dome": 1.0, "onion": 1.6}     # the rise over the footprint's half width when roof:height is not mapped
 DOME_MAX_HW = 80.0          # m: the largest half width drawn as a dome (St. Peter's is ~21 m, the Pantheon's 22 m)
+DOME_SURVEYED_HW = 130.0    # m: ... on a building PLATEAU surveyed (Japan's ball parks: Fukuoka's dome is ~108 m)
 DOME_MIN_HW = 0.3           # m: the smallest (a lantern's cupola; under 1 m they went flat: 16 of Manhattan's domes)
 DOME_PROFILE = {
     "dome": tuple((dmath.cos(a), dmath.sin(a)) for a in np.linspace(0.0, math.pi / 2, 9)),
