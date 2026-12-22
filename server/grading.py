@@ -711,6 +711,21 @@ CW_LOOSEN = os.environ.get("BNE_CW_LOOSEN", "on") != "off"      # (a region's le
 CW_LOOSEN_TRIES = 8
 CW_UNDER_REGION = os.environ.get("BNE_CW_UNDER_REGION", "on") != "off"    # (the ground beside decks trusted there)
 CW_LOOSEN_BY = 1.5
+# (japan/profile) two roads between the same two nodes (a toll plaza's lanes, a split round a pier) are two parts, not one
+# read twice: the second had no profile and its deck kept the old rules' height, 7.3 m over the ramp it goes on from
+# (Fukuoka's Momochi on-ramp by the dome, 33.5956 N 130.3581 E, the user 2026-12-22)
+CW_TWINS = os.environ.get("BNE_CW_TWINS", "on") != "off"
+# (japan/profile) decks side by side with their slabs over each other are one surface: each solved for itself, one's edge
+# stood 0.1-0.6 m up in the other's lanes at each merge (the same ramps). A deck's heights are brought to the other's where
+# they are this near (_cw_beside), as it is drawn: solved together instead, a cell's region and the next one's no longer
+# agreed, 0.3-0.6 m at a joint (Onga's river bridge, 33.8495 N 130.6715 E)
+CW_BESIDE = os.environ.get("BNE_CW_BESIDE", "on") != "off"
+CW_BESIDE_DZ_M = 1.2
+CW_BESIDE_OVER_M = 0.9      # m past the two roads' half widths: their slabs' edges (roadmesh.PARAPET_W each)
+CW_BESIDE_COS = 0.966       # (within 15 degrees of each other)
+CW_BESIDE_GRADE = 0.04      # back to its own heights past them, and none of it at a deck's ends
+CW_BESIDE_SMOOTH_M = 8.0
+CW_BESIDE_RAMP_GRADE = 0.08 # a ramp stays at its road's height until their slabs part, if this brings it to its end from there
 CW_DIP_FREE_M = 110.0   # m from a solved crossing a dipped road's ceiling (dip_ceiling) opens from, gone by XS_FLOOR_M
 CW_DIP_FREE_R = 100.0
 CW_NONFAM_HI = False    # other roads' decks over a carriageway bound it: off (their decks rise over it as before; from their
@@ -863,6 +878,105 @@ def _cw_loosen(level, stage, couplings, ties, data):
                 data[n]["K"] /= CW_LOOSEN_BY
         done = True
     return done
+
+
+def _cw_over(xy, t0, r, oxy, oz):
+    """(whether each point of the line xy (tangents t0) lies beside the line oxy, within r of it and along it, its heights
+    oz there). Pure."""
+    a, ab = oxy[:-1], np.diff(oxy, axis=0)
+    L = np.maximum(dnp.hypot(*ab.T), 1e-6)
+    t = ((xy[:, None] - a[None]) * ab[None]).sum(2) / (L * L)[None]
+    tc = np.clip(t, 0.0, 1.0)
+    near = a[None] + tc[..., None] * ab[None]
+    d = dnp.hypot(xy[:, None, 0] - near[..., 0], xy[:, None, 1] - near[..., 1])
+    k, n = d.argmin(1), np.arange(len(xy))
+    past = ((k == 0) & (t[n, k] < -1e-6)) | ((k == len(a) - 1) & (t[n, k] > 1.0 + 1e-6))
+    ok = ~past & (d[n, k] <= r) & (np.abs((t0 * (ab / L[:, None])[k]).sum(1)) >= CW_BESIDE_COS)
+    return ok, oz[k] + tc[n, k] * (oz[k + 1] - oz[k])
+
+
+def _cw_ramp_held(s, z, over, oz):
+    """A ramp's heights z along s held at its road's oz while it runs over (n,) its slab, from where they are level toward
+    each end, as far as CW_BESIDE_RAMP_GRADE from there still brings it to that end's height. Pure."""
+    z = z.copy()
+    level = over & (np.abs(oz - z) <= 0.1)
+    if not level.any():
+        return z
+    own = z.copy()
+    g = CW_BESIDE_RAMP_GRADE
+    for e in (-1, 0):
+        i = int(np.flatnonzero(level)[e])
+        step = 1 if e == -1 else -1
+        k = i
+        while 0 <= k + step < len(z) and over[k + step] and \
+                abs(oz[k + step] - own[e]) <= g * abs(s[e] - s[k + step]):
+            k += step
+        if k == i:
+            continue
+        run = slice(i, k + 1) if step == 1 else slice(k, i + 1)
+        z[run] = oz[run]
+        rest = np.arange(k + step, len(z) if step == 1 else -1, step)
+        down = own[rest] <= oz[k]
+        path = oz[k] - np.where(down, 1.0, -1.0) * g * np.abs(s[rest] - s[k])
+        z[rest] = np.where(down, np.maximum(own[rest], path), np.minimum(own[rest], path))
+    return z
+
+
+def _cw_beside(xy, z, half, link, others):
+    """(japan/profile, CW_BESIDE) The heights z (n,) of a deck's line xy (n, 2) brought to those of the decks running beside
+    it with their slabs over each other, no more than CW_BESIDE_DZ_M apart: all the way for a ramp beside its road (held
+    there until they part: _cw_ramp_held) or the narrower one, half for two alike (the other comes the other half). Eased
+    out past them, nothing at its ends, where the road goes on at its own height. half: its half width, link: is it a
+    ramp; others: [(xy, z, half, link)]. Pure."""
+    xy, z = np.asarray(xy, np.float64)[:, :2], np.asarray(z, np.float64)
+    if len(xy) < 3:
+        return z
+    s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+    t0 = np.gradient(xy, axis=0)
+    t0 = t0 / np.maximum(dnp.hypot(*t0.T), 1e-9)[:, None]
+    near = []
+    for oxy, oz, oh, ol in others:
+        oxy, oz = np.asarray(oxy, np.float64)[:, :2], np.asarray(oz, np.float64)
+        share = (1.0 if link else 0.0) if bool(link) != bool(ol) else 0.5 if abs(half - oh) <= 0.25 else float(half < oh)
+        r = half + oh + CW_BESIDE_OVER_M
+        if len(oxy) < 2 or (oxy.min(0) - r > xy.max(0)).any() or (oxy.max(0) + r < xy.min(0)).any():
+            continue
+        over, zz = _cw_over(xy, t0, r, oxy, oz)
+        if over.any():
+            near.append((over, zz, share, link and not ol))
+    z1, left = z, []
+    for n, (over, zz, share, ramp) in enumerate(near):
+        if share == 0.0:
+            continue
+        z2 = z1
+        if ramp:                # (not where it goes down side by side with another: the two are one surface)
+            hold = over.copy()
+            for m, (over_m, zm, _share, ramp_m) in enumerate(near):
+                if m != n and not ramp_m:
+                    hold &= ~(over_m & (np.abs(zm - z) <= 0.5) & (np.abs(zz - z) > 0.5))
+            z2 = _cw_ramp_held(s, z1, hold, zz)
+        if float(np.abs(z2 - z1).max()) >= 0.01:        # (on its way down from it: not pulled up to it again)
+            z1 = z2
+        else:
+            left.append((over, zz, share))
+    want, cnt = np.zeros(len(xy)), np.zeros(len(xy), int)
+    for over, zz, share in left:
+        ok = over & (np.abs(zz - z1) <= CW_BESIDE_DZ_M)
+        want[ok] += share * (zz - z1)[ok]
+        cnt[ok] += 1
+    on = cnt > 0
+    if max(float(np.abs(want).max()), float(np.abs(z1 - z).max())) < 0.01:
+        return z
+    want[on] /= cnt[on]
+    fall = CW_BESIDE_GRADE * np.abs(s[:, None] - s[on][None])
+    ease = (np.maximum(np.maximum(want[on], 0.0)[None] - fall, 0.0).max(1, initial=0.0)
+            - np.maximum(np.maximum(-want[on], 0.0)[None] - fall, 0.0).max(1, initial=0.0))
+    end = np.minimum(s, s[-1] - s)
+    by = z1 - z + np.clip(np.where(on, want, ease), -CW_BESIDE_GRADE * end, CW_BESIDE_GRADE * end)
+    # (no kink where it starts and ends; nothing of it reaches the ends)
+    r = np.maximum(np.minimum(CW_BESIDE_SMOOTH_M, end), 1e-6)[:, None]
+    w = np.maximum(1.0 - np.abs(s[:, None] - s[None]) / r, 0.0) * np.gradient(s)[None]
+    return z + (w * by[None]).sum(1) / w.sum(1)
 
 
 def _cw_headroom(frame, pt):
@@ -4821,6 +4935,10 @@ class _Planner:
             return got
         c = self._cell_enu(k)
         out, seen = [], set()
+        twins = CW_TWINS and hasattr(k, "bounds")
+        if twins:
+            b_ = [float(v) for v in k.bounds()]
+            twins = _in_region((b_[1] + b_[3]) / 2, (b_[0] + b_[2]) / 2)
         nb = len(c["bridges"])
         items = [(ln, False, cls, gid[0], 0.0, float(h), False)
                  for (ln, h, cls), gid in zip(c["ground"], c["ground_ids"])]
@@ -4836,6 +4954,9 @@ class _Planner:
             ln = np.asarray(ln, np.float64)[:, :2]
             key = ("t" if tun else "b" if br else "g", round(float(ln[0, 0]), 1), round(float(ln[0, 1]), 1),
                    round(float(ln[-1, 0]), 1), round(float(ln[-1, 1]), 1))
+            if twins:
+                a_ = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(ln, axis=0).T))]
+                key += tuple(round(float(dnp.interp(a_[-1] / 2, a_, ln[:, i_])), 1) for i_ in (0, 1))
             if key in seen:
                 continue
             seen.add(key)
@@ -5424,6 +5545,40 @@ class _Planner:
                 return None
             out[n] = z[j] + (z[j + 1] - z[j]) * t[j]
         return out
+
+    def _cw_beside_z(self, n, geo, fids, specs):
+        """(japan/profile) The heights of deck n of geo [(lat, lon, height)] with those of the decks beside it
+        (_cw_beside): the others of geo, and its cell's region's; its own where it is no carriageway's or nothing is
+        beside it."""
+        h = geo[n][2]
+        m = len(h) // 2
+        reg = self._cw_region(mapcells.cell_of(float(geo[n][0][m]), float(geo[n][1][m])))
+        if reg.get("failed"):
+            return h
+        xy = [np.stack([np.asarray(v, np.float64) for v in self.frame.geodetic_to_enu(la, lo, 0.0)[:2]], axis=1)
+              for la, lo, _h in geo]
+        lo_, hi_ = xy[n].min(0) - 25.0, xy[n].max(0) + 25.0
+        near = [k for k in range(len(xy)) if (xy[k].max(0) >= lo_).all() and (xy[k].min(0) <= hi_).all()]
+        mids = [(fids[k], xy[k][len(xy[k]) // 2]) for k in near]
+
+        def link(sp):
+            return bool(getattr(sp, "link", False))
+        others = [(xy[k], geo[k][2], float(specs[k].width) / 2, link(specs[k])) for k in near
+                  if k != n and np.isfinite(geo[k][2]).all() and _cw.family(
+                      str(getattr(specs[k], "cls", "")) + ("_link" if link(specs[k]) else "")) is not None]
+        own = False
+        for q in reg["parts"]:
+            prof = reg["prof"].get(q[0])
+            if not q[2] or _cw_tun(q) or prof is None or (q[1].max(0) < lo_).any() or (q[1].min(0) > hi_).any():
+                continue
+            mine = [k for k, (f, p) in zip(near, mids) if f == q[4] and _seg_dist(q[1], p) <= 1.0]
+            own = own or n in mine
+            if not mine:
+                others.append((prof[0], prof[1], _cw_half(q), str(q[3]).endswith("_link")))
+        if not own or not others:
+            return h
+        got = _cw_beside(xy[n], h, float(specs[n].width) / 2, link(specs[n]), others)
+        return h if np.array_equal(got, h) else got
 
     def _apply_carriageways(self, plans, specs):
         """CW_ON: the plans of motorway- and trunk-family roads set to their carriageways' profiles (in place)."""
@@ -9004,6 +9159,33 @@ def _deck_z_hook(frame, lines, fids=None):
     return out if any(o is not None for o in out) else None
 
 
+def _deck_z_beside(frame, lines, zs, fids, specs):
+    """roads.DECK_Z_BESIDE (japan/profile, CW_BESIDE): the deck lines' heights zs (frame up m) with those of the decks
+    beside each (_cw_beside), in the solver's region: the lines' own, and the region's other carriageways' profiles."""
+    store = _ACTIVE_STORE
+    if store is None:
+        return zs
+    geo = []
+    for ln, z in zip(lines, zs):
+        ln = np.asarray(ln, np.float64)[:, :2]
+        geo.append(tuple(np.asarray(v, np.float64) for v in frame.enu_to_geodetic(ln[:, 0], ln[:, 1], np.asarray(z))))
+    out = []
+    for n, z in enumerate(zs):
+        la, lo, h = geo[n]
+        m = len(la) // 2
+        try:
+            if len(la) > 2 and _in_region(la[m], lo[m]) and np.isfinite(h).all():
+                pl, _idx = store.planners_of(la[m:m + 1], lo[m:m + 1])[0]
+                got = pl._cw_beside_z(n, geo, [str(f) for f in fids], specs)
+                if got is not h:
+                    z = np.asarray(frame.geodetic_to_enu(la, lo, got)[2], np.float64)
+        except Exception as ex:         # (its own heights)
+            _caught(ex)
+            log.debug("grading: decks side by side: %s: %s", type(ex).__name__, ex)
+        out.append(z)
+    return out
+
+
 CW_TUNNEL_EASE_M = 40.0     # m in from a portal a tunnel's floor is eased onto the part it meets there (_tunnel_z_hook)
 
 
@@ -9069,6 +9251,8 @@ def _tunnel_ends_eased(store, frame, xy, z):
 
 if _cw_any():           # (in the solver's region only: _cw_z_at answers None elsewhere, the decks as before)
     roadsmod.DECK_Z_HOOK = _deck_z_hook
+    if CW_BESIDE:
+        roadsmod.DECK_Z_BESIDE = _deck_z_beside
     if CW_TUNNELS:      # (a tunnel's floor likewise, its ends eased onto the parts they meet)
         roadsmod.TUNNEL_Z_HOOK = _tunnel_z_hook
 

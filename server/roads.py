@@ -8933,6 +8933,7 @@ OBS_END_MAX_M = float(os.environ.get("BNE_OBS_END_MAX", "inf"))  # m a measured 
                         # its abutment, else the inference (inf: always eased onto it; 4 m made Springfield worse)
 
 
+DECK_Z_BESIDE = None    # (japan/profile) grading's: hook(frame, lines, zs, fids, specs) -> zs with those of the decks beside each
 DECK_Z_HOOK = None      # grading sets it (BNE_INTERCHANGE + carriageways): hook(frame, lines) -> [z (k,) or None] per
                         # deck line, in the frame's up metres
 TUNNEL_Z_HOOK = None    # (japan/profile) the same for a tunnel part's floor (grading.CW_TUNNELS): TunnelProfiles._solve
@@ -10153,6 +10154,9 @@ class BridgeProfiles:
         zs = self._solve(comp, pool, ground) if reqs is None else self._solve(comp, pool, ground, req_out=reqs)
         zs = _tie_beside([pool[k][1] for k in comp], zs, [pool[k][0] for k in comp],     # (ramps beside their road)
                          [k in tl.measured for k in comp])
+        if DECK_Z_BESIDE is not None:
+            zs = DECK_Z_BESIDE(self.frame, [pool[k][1] for k in comp], zs, [k[0] for k in comp],
+                               [pool[k][0] for k in comp])
         # STAGED until every read the chain depends on is done: the parts' piers (_precommit: the ground under them)
         # and the chain's structure (_structure: the cells round it) can still read something short, and a part
         # published before them was taken by a reader or an adopter in another thread as complete (review,
@@ -14711,6 +14715,93 @@ def shifted_parts(parts, shift_of):
         if sh is not None:
             xy = offset_polyline(np.c_[np.asarray(xy, np.float64)[:, :2], np.zeros(len(xy))], sh)[:, :2]
         out.append((fid, spec, xy, z, lon))
+    return out
+
+
+# (japan/profile) no wall in a lane: a junction pad's railing and a deck's parapet leave out what would stand on another
+# deck's carriageway at their height. The rim's test knows the joint's own arms only: three railings stood in the middle of
+# the expressway a ramp joins (Fukuoka's Momochi ramps, 33.5962 N 130.3599 E, the user 2026-12-22). BNE_WALLS_CLEAR=off: as before
+WALLS_CLEAR = os.environ.get("BNE_WALLS_CLEAR", "on") != "off"
+WALLS_CLEAR_IN_M = 0.5          # m inside the carriageway's edge
+WALLS_CLEAR_DZ_M = 1.2
+
+
+def walls_clear_at(lat, lon):
+    import crossings as xs
+    return WALLS_CLEAR and xs.in_region(lat, lon)
+
+
+def in_lanes(xy, z, decks, own=None, inside=WALLS_CLEAR_IN_M):
+    """Per point (xy (n, 2), z (n,)): whether it lies on the carriageway of one of decks [(fid, spec, xy, z, ..)], inside m
+    from its edge and WALLS_CLEAR_DZ_M in height; the deck own (a fid) left out. Pure."""
+    q = np.asarray(xy, np.float64).reshape(-1, 2)
+    z = np.asarray(z, np.float64)
+    out = np.zeros(len(q), bool)
+    for d in decks:
+        ln, h = np.asarray(d[2], np.float64)[:, :2], np.asarray(d[3], np.float64)
+        r = float(d[1].width) / 2 - inside
+        if len(ln) < 2 or r <= 0 or str(d[0]) == str(own) or not np.isfinite(h).all() \
+                or (ln.min(0) - r > q.max(0)).any() or (ln.max(0) + r < q.min(0)).any():
+            continue
+        a, ab = ln[:-1], np.diff(ln, axis=0)
+        L2 = np.maximum((ab * ab).sum(1), 1e-12)
+        t = ((q[:, None] - a[None]) * ab[None]).sum(2) / L2[None]
+        # (beside it, not past its ends)
+        past = ((np.arange(len(a)) == 0)[None] & (t < 0)) | ((np.arange(len(a)) == len(a) - 1)[None] & (t > 1))
+        t = np.clip(t, 0.0, 1.0)
+        near = a[None] + t[..., None] * ab[None]
+        dist = np.where(past, np.inf, dnp.hypot(q[:, None, 0] - near[..., 0], q[:, None, 1] - near[..., 1]))
+        k = dist.argmin(1)
+        n = np.arange(len(q))
+        zd = h[k] + t[n, k] * (h[k + 1] - h[k])
+        out |= (dist[n, k] < r) & (np.abs(zd - z) <= WALLS_CLEAR_DZ_M)
+    return out
+
+
+def _clear_spans(bad, xy, min_m=2.0):
+    """The runs [slice] of points not bad, min_m long at least."""
+    ok = np.flatnonzero(~bad)
+    out = []
+    for r in np.split(ok, np.flatnonzero(np.diff(ok) > 1) + 1) if len(ok) else []:
+        if len(r) >= 2 and float(dnp.hypot(*np.diff(xy[r], axis=0).T).sum()) >= min_m:
+            out.append(slice(int(r[0]), int(r[-1]) + 1))
+    return out
+
+
+def pads_clear(pads, decks):
+    """deck_pads' pads with their walls off the carriageways of decks (in_lanes). Pure."""
+    out = []
+    for pad in pads:
+        walls = []
+        for pts, nrm in pad[2]:
+            pts = np.asarray(pts, np.float64)
+            bad = in_lanes(pts[:, :2], pts[:, 2], decks)
+            walls += [(pts, nrm)] if not bad.any() else [(pts[s], np.asarray(nrm)[s]) for s in _clear_spans(bad, pts[:, :2])]
+        out.append((*pad[:2], walls, *pad[3:]))
+    return out
+
+
+def parapets_clear(runs, decks):
+    """roadmesh.parapet_runs' runs off the other decks' carriageways (in_lanes); a barrier between opposite directions
+    whose decks overlap (nose) stands in the overlap's middle and stays, but for its ends. Pure."""
+    out = []
+    for run in runs:
+        ln, z = np.asarray(run["line"], np.float64), np.asarray(run["z"], np.float64)
+        own = run.get("fid")
+        bad = in_lanes(ln[:, :2], z, [d for d in decks if own is None or str(d[0]) != str(own)])
+        if not bad.any() or own is None:
+            out.append(run)
+            continue
+        if run.get("nose"):             # (the middle of the overlap: only what runs off it at the ends)
+            deep = in_lanes(ln[:, :2], z, decks, own, inside=1.6)
+            bad &= deep
+        n = len(ln)
+        for s in ([slice(0, n)] if not bad.any() else _clear_spans(bad, ln[:, :2])):
+            new = {k: (v[s] if isinstance(v, np.ndarray) and len(v) == n else v) for k, v in run.items()}
+            mid = np.asarray(run["mid"])
+            new["ends"] = list(run["ends"]) + ([tuple(mid[s.start])] if s.start > 0 else []) + \
+                ([tuple(mid[s.stop - 1])] if s.stop < n else [])
+            out.append(new)
     return out
 
 

@@ -2345,6 +2345,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
             pad_parts = buildingsmod.bridge_stub_parts(_bridge_fps, pad_parts)
         pads_near = roadsmod.deck_pads([(f, sp, xy, z) for f, sp, xy, z, _lon in pad_parts], near_roads, box,
                                        bridges._ground, own=False, skip=sheet_marks)
+        if roadsmod.walls_clear_at(frame.lat0, frame.lon0):     # (japan/profile: no railing in another deck's lanes)
+            pads_near = roadsmod.pads_clear(pads_near, pad_parts)
     except Exception as ex:
         log.warning("deck pads: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         pads_near = []
@@ -2352,6 +2354,11 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         pads_near = []
     pads = [p for p in pads_near if roadsmod.box_owns(box, float(p[1][0]), float(p[1][1]))]
     parapets = roadmeshmod.parapet_runs(chunks, ctx, ground=cover, pads=pads_near)
+    if roadsmod.walls_clear_at(frame.lat0, frame.lon0):
+        try:
+            parapets = roadsmod.parapets_clear(parapets, pad_parts)
+        except Exception as ex:
+            log.warning("parapets in lanes: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
     import guardrails as guardrailsmod
     infra_fn = lambda key: _s.md.cell(key, layers=("infrastructure",), kind="demand").layers.get("infrastructure")
     low_parapet_decks = set()

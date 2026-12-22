@@ -3992,10 +3992,17 @@ class Server:
                 pads_near = roadsmod.deck_pads([(f, sp, xy, z) for f, sp, xy, z, _lon in pad_parts], near_roads, box,
                                                anchor.bridges._ground, own=False,
                                                skip=sheet_marks)     # (P2b: roads.deck_pads)
+                if roadsmod.walls_clear_at(anchor.frame.lat0, anchor.frame.lon0):   # (japan/profile: as blockworker's)
+                    pads_near = roadsmod.pads_clear(pads_near, pad_parts)
             except Exception as ex:
                 log.warning("deck pads: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         pads = [p for p in pads_near if roadsmod.box_owns(box, float(p[1][0]), float(p[1][1]))]
         parapets = roadmeshmod.parapet_runs(chunks, ctx, ground=cover, pads=pads_near)
+        if anchor.bridges is not None and roadsmod.walls_clear_at(anchor.frame.lat0, anchor.frame.lon0):
+            try:
+                parapets = roadsmod.parapets_clear(parapets, pad_parts)
+            except Exception as ex:
+                log.warning("parapets in lanes: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         import guardrails as guardrailsmod
         infra_fn = lambda key: self.mapdata.cell(key, layers=("infrastructure",), kind="demand").layers.get("infrastructure")
         low_parapet_decks = set()

@@ -3068,6 +3068,7 @@ def parapet_runs(chunks, context=(), _rb=None, ground=(), pads=()):
                         "mid": mid_[sl],
                         "ends": ends,
                         "deck": n,
+                        "fid": c.get("fid"),
                         "line": (edge_run + inner_run) * 0.5,
                         "edge": edge_run,
                         "inner": inner_run,
