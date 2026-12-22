@@ -448,7 +448,13 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
         for grow in (ROAD_EDGE_M, ROAD_EDGE_M + VERGE_M))
     if corner_verge is not None:
         v |= corner_verge
-    out[v & np.isin(out, VERGE_FROM)] = VERGE
+    v &= np.isin(out, VERGE_FROM)
+    if v.any():
+        import japanmods
+        jv = japanmods.jpveg()
+        if jv is not None:                  # (Japan's grassland, japan/jpveg.py: the grass reaches the road, no bare verge)
+            v = jv.keep_grass_verge(v, lat, lon)
+    out[v] = VERGE
     if grass_verge[0]:
         # Material layers drive BeamNG's stock GroundCover. Keep the strip green
         # even on WorldCover's built-up village pixels, while roads and footways

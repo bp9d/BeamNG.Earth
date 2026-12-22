@@ -73,6 +73,7 @@ import dnp
 
 import geodesy
 import gradesep
+import japanmods
 import mapcells
 import mapgeom
 import maprasters
@@ -1114,6 +1115,9 @@ class MapData:
             v["street_edges"] = europewalks.VERSION
         if levelways.ON:
             v["levelways"] = levelways.VERSION
+        jv = japanmods.jpveg()
+        if jv is not None:                      # (Japan's vegetation grass over land cover: keyed only while converted)
+            v["jpveg"] = [jv.VERSION, jv.RULES, jv.tint_key()]   # (the verges' and the photo tint's: jpveg.py)
         if not osmml.ON:                        # (every machine-learned outline kept: keyed only while off)
             v["osm_over_ml"] = False
         v["dem"] = dem_identity()               # (the elevation the plans, facts and tiles are made on: pinned per release)
@@ -2152,6 +2156,10 @@ class MapData:
                 f.__dict__["_bnge_cell"] = (str(key), layer, json.dumps(v, sort_keys=True))
             else:
                 f = None if "missing" in arrays else _raster_from(arrays)
+                if layer == "landcover" and f is not None:
+                    jv = japanmods.jpveg()
+                    if jv is not None:          # (Japan's vegetation map's grass over WorldCover: japan/jpveg.py)
+                        f = jv.apply(key, f)
                 _note_decode(key, layer, False)
             if layer in STAMPED_LAYERS and not fallback:
                 # (the file it was decoded from, unchanged across the read: layer_stamp_of; or the file this process

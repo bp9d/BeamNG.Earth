@@ -40,6 +40,7 @@ import dnp
 
 import mapcells
 import pacer
+import japanmods
 import revisit
 import staging
 
@@ -661,7 +662,9 @@ class Vegetation:
             folder = self._folder()
         if not self.dir or folder is None:
             return None
-        return os.path.join(self.dir, folder, str(x), f"{y}.npz")
+        jv = japanmods.jpveg()          # (a cell with Japan's forest kinds: its own cache name, japan/jpveg.py)
+        tag = jv.forest_tag(x, y) if jv is not None else ""
+        return os.path.join(self.dir, folder + tag, str(x), f"{y}.npz")
 
     def cell_ident(self):
         """The folder the cells are kept under now (the trees geotiles' key, blockworker.veg_geo), or None: not kept."""
@@ -893,6 +896,9 @@ class Vegetation:
         group = np.where(is_tree, np.where(conifer, G_CONIFER, G_DECIDUOUS), G_SHRUB).astype(np.uint8)
         group = regional(group, th, tlat, tlon, lcls, _hash01(gx, gy, 7),
                          riparian=None if near_water is None else near_water[jj, ii])
+        jv = japanmods.jpveg()
+        if jv is not None:              # (Japan's vegetation map's forests: conifer / broadleaf plantations and forests)
+            group = jv.forest_groups(group, tlat, tlon, is_tree, _hash01(gx, gy, 8), G_CONIFER, G_DECIDUOUS)
         if code is not None:
             group = _leaf_groups(group, code, tlat)
         if _near_nz(tlat, tlon):            # (a forest's leaf type kept: its prior chose conifer or broadleaf, _leaf_typed)
