@@ -664,6 +664,10 @@ CW_TUNNEL_TRUST_M = 12.0  # m from a portal over which the ground's weight rises
 # their grounds were blended: Joyama's link dropping to its tunnel 9 m beside Route 3 dented the road 0.3 m at its
 # portal). Where the carriageways are solved (_apply_carriageways). BNE_CW_LINK_RANK=off: as before
 CW_LINK_RANK = os.environ.get("BNE_CW_LINK_RANK", "on") != "off"
+# ... but it is no side road: under its road's rank its last 100 m, running into the main lanes beside them, were cut
+# off at their painted edge as a side street's mouth is (trim_side_mouths), and the ground of its own bridge's end lay
+# 0.7-3 m high across the rest (Miyawaka IC's loop ramp under itself, 33.7478 N 130.6093 E). BNE_CW_LINK_WHOLE=off: cut
+CW_LINK_WHOLE = os.environ.get("BNE_CW_LINK_WHOLE", "on") != "off"
 CW_RANK_HEIGHT_FADE_M = 5.0  # m (with CW_LINK_RANK, where the carriageways are solved) RANK_HEIGHT_FADE_M's ease fades
                             # out over: 8 m pulled the link 7.3 m under Route 3 0.4 m up toward it at its portal
 # (japan/profile) the weight of a carriageway's ground (carriageways.GROUND_W) in the solver's region: the GSI's bare-earth
@@ -726,6 +730,37 @@ CW_BESIDE_COS = 0.966       # (within 15 degrees of each other)
 CW_BESIDE_GRADE = 0.04      # back to its own heights past them, and none of it at a deck's ends
 CW_BESIDE_SMOOTH_M = 8.0
 CW_BESIDE_RAMP_GRADE = 0.08 # a ramp stays at its road's height until their slabs part, if this brings it to its end from there
+# (japan/profile) a road crossing over a covered tunnel keeps its own graded surface there: the ground over a tunnel is
+# left as the elevation has it where the grading cut it by OVER_TUNNEL_SMALL_M or more, the road's lanes with it, a
+# 0.6-0.85 m ledge at each side of the tube across the Kyushu Expressway (33.7566 N 130.6587 E, a residential road's
+# underpass; the user's car wrecked on it 2026-12-22). Where the carriageways are solved. BNE_ROAD_OVER_TUBE=off: as
+# before
+ROAD_OVER_TUBE = os.environ.get("BNE_ROAD_OVER_TUBE", "on") != "off"
+ROAD_OVER_TUBE_SIDE_M = 12.0    # m past the road's half width graded with it (its verge and slope run out to the ground)
+ROAD_OVER_TUBE_RUN_M = 60.0     # m along the road from where it crosses the tunnel
+ROAD_OVER_TUBE_END_M = 3.0      # m: a crossing this near a covered section's end is its own road's joint
+ROAD_OVER_TUBE_SIN = 0.17       # (10 degrees: flatter, a road along the tunnel)
+# (japan/profile) a pair of tunnels side by side whose portals are mapped apart: the carriageway still on the ground beside
+# the other's tunnel, the hill over both in its elevation, was held up on that hill (Route 3's Orio tunnels, 33.8656 N
+# 130.7060 E: one road 4 m over the other and a 3.3 m wall across its lanes, 2026-12-22). Its ground there is the
+# hill's, not the road's, as inside a tunnel. BNE_CW_TWIN_TUNNELS=off: as before
+CW_TWIN_TUNNELS = os.environ.get("BNE_CW_TWIN_TUNNELS", "on") != "off"
+CW_TWIN_RUN_M = 90.0        # m from its own portal at most
+CW_TWIN_SIDE_M = 16.0       # m between the two centre lines at most
+CW_TWIN_COS = 0.94
+CW_TWIN_HILL_M = 2.0        # m the elevation there rises over the line between the road and its tunnel at least
+# (japan/profile) a carriageway's tunnel goes down for its cover: nothing held its floor but its two portals, and under a
+# low hill the straight line between them ran 2.7-4.4 m under the ground, an open cutting where the road has a tunnel
+# (the same pair). Its floor is drawn (softly: the grades decide) to a tube's height and soil under the ground, no steeper
+# than CW_TUNNEL_DIP_GRADE from the portals. BNE_CW_TUNNEL_DIP=off: as before
+CW_TUNNEL_DIP = os.environ.get("BNE_CW_TUNNEL_DIP", "on") != "off"
+CW_TUNNEL_DIP_COVER_M = 6.4     # (roads.MAJOR_LOW_H + TUNNEL_SOIL_M and a margin)
+CW_TUNNEL_DIP_GRADE = 0.04
+CW_TUNNEL_DIP_EASE_M = 12.0     # m in from a portal the fall begins
+CW_TUNNEL_DIP_END_M = 25.0      # m in from a portal thin cover is the mouth's own
+CW_TUNNEL_DIP_MIN_M = 80.0      # m: a shorter tunnel is an underpass
+CW_TUNNEL_DIP_SHARE = 0.2       # of what is between: thin over less than this, a tunnel as it is
+CW_TUNNEL_DIP_W = 0.3           # of the ground's weight
 CW_DIP_FREE_M = 110.0   # m from a solved crossing a dipped road's ceiling (dip_ceiling) opens from, gone by XS_FLOOR_M
 CW_DIP_FREE_R = 100.0
 CW_NONFAM_HI = False    # other roads' decks over a carriageway bound it: off (their decks rise over it as before; from their
@@ -801,6 +836,70 @@ def _cw_half(q):
 def _cw_tun(q):
     """Is a carriageway part a tunnel's (CW_TUNNELS)?"""
     return bool(q[7]) if len(q) > 7 else False
+
+
+def _cw_runs(m):
+    """[(first, last)] of the runs of True in m."""
+    d = np.flatnonzero(np.diff(np.r_[False, np.asarray(m, bool), False].astype(np.int8)))
+    return [(int(a), int(b) - 1) for a, b in zip(d[::2], d[1::2])]
+
+
+def _cw_beside_tunnel(xy, s, br, tn, raw, tubes):
+    """(n,) bool: a chain's ground samples (points xy, arc lengths s; br, tn: on its bridges, in its tunnels) that run on
+    from its own portal beside another carriageway's tunnel (lines tubes), the elevation raw a hill over them. Pure."""
+    out = np.zeros(len(s), bool)
+    tubes = [np.asarray(t, np.float64)[:, :2] for t in tubes if len(t) >= 2]
+    if not tubes or len(s) < 3:
+        return out
+    A = np.concatenate([t[:-1] for t in tubes])
+    AB = np.concatenate([t[1:] for t in tubes]) - A
+    L2 = np.maximum((AB * AB).sum(1), 1e-12)
+    d = np.empty_like(xy)
+    d[1:-1], d[0], d[-1] = xy[2:] - xy[:-2], xy[1] - xy[0], xy[-1] - xy[-2]
+    d = d / np.maximum(dnp.hypot(d[:, 0], d[:, 1]), 1e-9)[:, None]
+
+    def beside(j):
+        v = xy[j] - A
+        t = (v * AB).sum(1) / L2
+        r = v - np.clip(t, 0.0, 1.0)[:, None] * AB
+        ok = (t >= 0.0) & (t <= 1.0) & (dnp.hypot(r[:, 0], r[:, 1]) <= CW_TWIN_SIDE_M)
+        return bool((ok & (np.abs(AB @ d[j]) >= CW_TWIN_COS * np.sqrt(L2))).any())
+    for a, b in _cw_runs(tn):
+        for p, step in ((a, -1), (b, 1)):
+            q, run = p + step, []
+            while 0 <= q < len(s) and not br[q] and not tn[q] and abs(s[q] - s[p]) <= CW_TWIN_RUN_M and beside(q):
+                run.append(q)
+                q += step
+            if not run or not 0 <= q < len(s) or br[q] or tn[q]:
+                continue                # (no ground of its own before the hill: as mapped)
+            far = b if step < 0 else a      # (the tunnel's other end, on the line across)
+            o = far - step
+            z1 = raw[o] if 0 <= o < len(s) else raw[far]
+            line = raw[q] + (z1 - raw[q]) * (s[run] - s[q]) / (s[far] - s[q])
+            if float(np.max(raw[run] - line)) >= CW_TWIN_HILL_M:
+                out[run] = True
+    return out
+
+
+def _cw_tunnel_dip(s, tn, line, full):
+    """(n,) the height a chain's tunnel samples (tn) are drawn down to, NaN where none: under the elevation full by
+    CW_TUNNEL_DIP_COVER_M where the grade from the portals reaches it; line: the straight line between the portals. Pure."""
+    out = np.full(len(s), np.nan)
+    for a, b in _cw_runs(tn):
+        if s[b] - s[a] < CW_TUNNEL_DIP_MIN_M or a == 0 or b == len(s) - 1:
+            continue
+        r = np.arange(a, b + 1)
+        da, db = s[r] - s[a], s[b] - s[r]
+        mid = np.minimum(da, db) >= CW_TUNNEL_DIP_END_M
+        thin = full[r] - line[r] < CW_TUNNEL_DIP_COVER_M
+        if not mid.any() or (thin & mid).sum() < CW_TUNNEL_DIP_SHARE * mid.sum():
+            continue
+        low = np.maximum(line[a] - CW_TUNNEL_DIP_GRADE * np.maximum(da - CW_TUNNEL_DIP_EASE_M, 0.0),
+                         line[b] - CW_TUNNEL_DIP_GRADE * np.maximum(db - CW_TUNNEL_DIP_EASE_M, 0.0))
+        z = np.maximum(full[r] - CW_TUNNEL_DIP_COVER_M, low)
+        ok = z < line[r] - 0.1
+        out[r[ok]] = z[ok]
+    return out
 
 
 CW_MAX_DIG_M = 2.5      # m a carriageway is lowered at most under another road's deck (the deck is low for the rest)
@@ -5106,6 +5205,10 @@ class _Planner:
             # (CW_TUNNELS: a tunnel's samples are no ground of the road's, the hill over it; nor, as by a deck's end,
             # the ground CW_TUNNEL_TRUST_M out of its portal: a mapped portal up the cutting's slope, the road climbed it)
             tn = np.array([_cw_tun(parts[i]) for i in pi], bool) if len(pi) else np.zeros(0, bool)
+            full = raw
+            if CW_TWIN_TUNNELS and tn.any() and _in_region(la[0], lo[0]):
+                tn = tn | _cw_beside_tunnel(xy, s, br, tn, raw, [p_[1] for c_ in chains if c_ is not ch
+                                                                for p_ in c_[0] if _cw_tun(p_)])
             st_ = br | tn
             w_t = None
             if tn.any():
@@ -5149,6 +5252,12 @@ class _Planner:
                         q += out_
             if g.sum() < 2:
                 w = np.where(np.arange(len(w)) < 0, 0.0, 1e-3)      # (all bridge: held lightly to the ground)
+            if CW_TUNNEL_DIP and tn.any() and _in_region(la[0], lo[0]):
+                dip = _cw_tunnel_dip(s, tn, raw, full)
+                at = np.flatnonzero(np.isfinite(dip))
+                if len(at):
+                    t = np.array(t, f64)
+                    t[at], w[at] = dip[at], CW_TUNNEL_DIP_W * gw
             # the steepest of its parts' classes' limits (a chain is of one family; a link's limits are looser)
             gr = max(_cw.limits(p_[3])[0] for p_ in parts)
             K = min(_cw.limits(p_[3])[1] for p_ in parts)
@@ -8451,7 +8560,11 @@ class _Planner:
         plans = [got[k] for k in sorted(got)]
         # (the pieces of one road a cell edge cut apart meet at one height too, WELD_ON; a side road starts at the
         # main's painted edge, not in its middle, TRIM_SIDE_MOUTHS_ON)
-        pack = merge_plan_set(plans)
+        whole = False
+        if CW_LINK_RANK and CW_LINK_WHOLE and keys and _cw_any():
+            lo0, la0, lo1, la1 = (float(v) for v in mapcells.CellKey(*sorted(keys, key=str)[0]).bounds())   # (as below)
+            whole = CW_ON or _xs.on_at((la0 + la1) / 2, (lo0 + lo1) / 2)
+        pack = merge_plan_set(plans, True) if whole else merge_plan_set(plans)
         if CW_LINK_RANK and keys and _cw_any():
             # (japan/profile: where the carriageways are solved, a side road far above or below is not eased onto the
             # road beside it: CW_RANK_HEIGHT_FADE_M; by the first cell's middle, every caller of these keys the same)
@@ -8460,6 +8573,8 @@ class _Planner:
                 pack.rank_height_fade = CW_RANK_HEIGHT_FADE_M
                 if ownsurface.ON:       # (a road passing beside a higher one keeps its own surface, ownsurface.py)
                     pack.own = ownsurface.Field(plans)
+                if ownsurface.WALLS_ON: # (two carriageways side by side at different heights: a wall between them)
+                    pack.walls = ownsurface.Walls(plans, GRADE_RANK_BUILT + 2 * JUNCTION_RANK["trunk"] - 1)
         out = (plans, pack)
         with self.lock:
             stages = self.__dict__.get("_road_stages", {})
@@ -8724,6 +8839,8 @@ class _Planner:
             return base
         batter = self._batter_window(pack, e, n) if BATTER_ON and pack.n else None
         out = grade_points(e, n, base.ravel(), pack, lift, batter) if plans else np.array(base.ravel(), np.float64, copy=True)
+        if plans and getattr(pack, "walls", None) is not None:
+            self._apart(e, n, base.ravel(), plans, pack, lift, out)
         race = None
         if roads_only:
             pass            # (a portal on a raceway's band: the graded ground, never the smoothed surface: above)
@@ -8746,7 +8863,18 @@ class _Planner:
             # (and a road over it that lies higher than the bare ground: only what would cut the cover down is undone;
             # a street's smoothed profile 1 m over a dip in the ground over Vienna's A23 tunnel fell back to that dip
             # in the strip over the tube, a ledge at each edge of it, 2026-11-12)
+            over = None
+            if ROAD_OVER_TUBE and plans:        # (japan/profile: a road's own surface over a tube)
+                over = self._roads_over_tubes(e, n, keep, keys, pack, lat.ravel(), lon.ravel())
             keep &= base.ravel() - out >= OVER_TUNNEL_SMALL_M
+            if over is not None:
+                # (as the roads alone grade it: the tunnel's mouth, 6 m past the lanes, dug their edge 2 m down)
+                rp, rpack = self._plan_set(keys, True)
+                if rp:
+                    at = np.flatnonzero(over)
+                    bt = self._batter_window(rpack, e[at], n[at]) if BATTER_ON and rpack.n else None
+                    out[at] = grade_points(e[at], n[at], base.ravel()[at], rpack, lift, bt)
+                    keep &= ~over
             if race is not None and racedig.ON:
                 keep &= ~race       # (a racetrack over the tunnel: its surface, the tube dug under it, racedig)
             out[keep] = base.ravel()[keep]
@@ -9036,6 +9164,76 @@ class _Planner:
         for xy, hw in zones:
             fast._ef.over_tunnel(mask, ee, nn, np.ascontiguousarray(xy[:, :2], np.float64), float(hw), 0.0)
         return mask if mask.any() else None
+
+    def _apart(self, e, n, base, plans, pack, lift, out):
+        """(japan/profile, ownsurface.Walls) out at the points on a carriageway's own side of a wall: as its plans grade
+        them without the carriageway on the other side."""
+        for at, others, w in pack.walls.split(e, n):
+            sub = pack.walls.packs.get(others)
+            if sub is None:
+                bs = np.array([plans[k].bbox for k in others], np.float64)
+                b = np.r_[bs[:, :2].min(0), bs[:, 2:].max(0)]
+                r = ownsurface.WALL_PAD_M
+                near = [p for k, p in enumerate(plans) if k not in others and p.bbox[0] <= b[2] + r
+                        and p.bbox[2] >= b[0] - r and p.bbox[1] <= b[3] + r and p.bbox[3] >= b[1] - r]
+                sub = PlanPack(near)
+                for nm in ("rank_height_fade", "own"):
+                    if hasattr(pack, nm):
+                        setattr(sub, nm, getattr(pack, nm))
+                pack.walls.packs[others] = sub
+            bt = self._batter_window(sub, e[at], n[at]) if BATTER_ON and sub.n else None
+            z = grade_points(e[at], n[at], base[at], sub, lift, bt)
+            out[at] += w * (z - out[at])
+
+    def _roads_over_tubes(self, e, n, keep, keys, pack, lat, lon):
+        """(japan/profile, ROAD_OVER_TUBE) (n,) bool: which of the points keep lie on a built road (GRADE_RANK_BUILT)
+        that crosses over a covered tunnel of the cells keys, or on its sides (ROAD_OVER_TUBE_SIDE_M), near that crossing;
+        None: none does, or the carriageways are not solved here."""
+        at = np.flatnonzero(keep)
+        if not (CW_ON or (CW_SWITCH and _xs.on_at(float(lat[at[0]]), float(lon[at[0]])))):
+            return None
+        with self.lock:
+            zones = _Planner._zones_of(self, self.covers, keys)
+        ee, nn = np.asarray(e, np.float64)[at], np.asarray(n, np.float64)[at]
+        pad = ROAD_OVER_TUBE_SIDE_M + float(np.max(pack.h, initial=0.0)) + 1.0
+        x0, y0, x1, y1 = ee.min() - pad, nn.min() - pad, ee.max() + pad, nn.max() + pad
+        # (the crossings a little past the points too: a road's surface is one thing whichever points ask)
+        r = ROAD_OVER_TUBE_RUN_M
+        got = pack.near(x0 - r, y0 - r, x1 + r, y1 + r)
+        if got is None:
+            return None
+        a, b, h = (np.asarray(got[k], np.float64) for k in (0, 1, 4))
+        sel = (np.asarray(got[7]) >= GRADE_RANK_BUILT) & (h > 0.0)
+        a, b, h = a[sel], b[sel], h[sel]
+        d = b - a
+        ln = np.maximum(dnp.hypot(d[:, 0], d[:, 1]), 1e-9)
+        use = np.zeros(len(a), bool)
+        for xy, _hw in zones:
+            xy = np.asarray(xy, np.float64)[:, :2]
+            if len(xy) < 2 or not len(a):
+                continue
+            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+            box = (np.minimum(a, b) <= xy.max(0)).all(1) & (np.maximum(a, b) >= xy.min(0)).all(1)
+            for m in np.flatnonzero(box):
+                for arc, sin in roadsmod._line_hits(xy, s, np.stack([a[m], b[m]])):
+                    if sin < ROAD_OVER_TUBE_SIN or not ROAD_OVER_TUBE_END_M < arc < s[-1] - ROAD_OVER_TUBE_END_M:
+                        continue
+                    p = np.array([dnp.interp(arc, s, xy[:, 0]), dnp.interp(arc, s, xy[:, 1])])
+                    t = np.clip(((p - a) * d).sum(1) / (ln * ln), 0.0, 1.0)
+                    q = a + t[:, None] * d - p
+                    # (the road's own pieces on from there: along it, not the roads it meets)
+                    use |= (dnp.hypot(q[:, 0], q[:, 1]) <= ROAD_OVER_TUBE_RUN_M) \
+                        & (np.abs((d * d[m]).sum(1)) >= 0.9 * ln * ln[m])
+        if not use.any():
+            return None
+        import fast
+        fast.require(0, "points_near_segments")
+        hit = np.asarray(fast._ef.points_near_segments(
+            np.ascontiguousarray(np.column_stack((ee, nn))), np.ascontiguousarray(a[use]),
+            np.ascontiguousarray(b[use]), np.ascontiguousarray(h[use] + ROAD_OVER_TUBE_SIDE_M)), bool)
+        out = np.zeros(len(keep), bool)
+        out[at[hit]] = True
+        return out
 
     def _over_tunnels(self, e, n, keys=None):
         """Which points lie over a covered tunnel (its half width + TUNNEL_KEEP_M), or None: the tunnels of the cells
@@ -9353,6 +9551,8 @@ class Grader:
     _clip_box = _Planner._clip_box          # (in this frame: self.frame only)
     _keys = staticmethod(_Planner._keys)
     _over_tunnels = _Planner._over_tunnels  # (a namespace with covers and lock: tests)
+    _roads_over_tubes = _Planner._roads_over_tubes
+    _apart = _Planner._apart
     _on_kept = _Planner._on_kept
     _raceway_ground = _Planner._raceway_ground
     _raceway_zones = _Planner._raceway_zones
@@ -9647,20 +9847,24 @@ def rail_yield_pieces(xy, z, roads_, half):
     return out
 
 
-def merge_plan_set(plans):
+def merge_plan_set(plans, links_whole=False):
     """A plan set's merge as _Planner._plan_set makes it, in one Rust call (planset::plan_merge, one reading of the
     plans): weld_continuations (WELD_ON; a failure logged, the plans left as they were), trim_side_mouths
-    (TRIM_SIDE_MOUTHS_ON), each with the plans' own ranks, on plans (a plain [Plan], in place); returns PlanPack(plans)."""
+    (TRIM_SIDE_MOUTHS_ON), each with the plans' own ranks, on plans (a plain [Plan], in place); returns PlanPack(plans).
+    links_whole (japan/profile, CW_LINK_WHOLE): a motorway's or trunk's link, a rank under its class (CW_LINK_RANK), is
+    welded and trimmed as of its class (never at its own road's edge); its rank in the pack stays its own."""
     import fast
     fast.require(560, "plan_merge")     # (217: the trimmed plans' banks / widens; 283: the plans' flags, _plan_flags)
     f64 = np.float64
     xy, off, z = _plan_lines(plans)
     wds = [getattr(p, "widen", None) for p in plans]
     rids = [getattr(p, "rid", -1) for p in plans]
+    ranks = _plan_ranks(plans, None)
+    links = (ranks >= GRADE_RANK_BUILT + 2 * JUNCTION_RANK["trunk"] - 1) & (ranks % 2 == 1) & bool(links_whole)
     got = fast._ef.plan_merge(
         xy, off, z, *_per_plan([getattr(p, "bank", None) for p in plans]), *_per_plan(wds),
         np.array([p.half for p in plans], f64), np.array([getattr(p, "road_half", p.half) for p in plans], f64),
-        np.array([r if r is not None and r >= 0 else -1 for r in rids], np.int64), _plan_ranks(plans, None),
+        np.array([r if r is not None and r >= 0 else -1 for r in rids], np.int64), ranks + links,
         np.array([getattr(p, "abut", (False, False)) for p in plans], bool).reshape(-1, 2),
         _plan_flags(plans), np.array([p.bbox for p in plans], f64).reshape(-1, 4),
         *_per_plan([getattr(p, "cut", None) for p in plans], 6),
@@ -9685,6 +9889,8 @@ def merge_plan_set(plans):
         plans[i] = q
     pack = PlanPack.__new__(PlanPack)
     pack.__dict__.update(got["pack"])
+    if links.any():
+        pack.rk = np.asarray(pack.rk) - links[np.asarray(pack.of, np.int64)]
     return pack
 
 

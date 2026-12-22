@@ -184,3 +184,128 @@ class Field:
             num = np.bincount(i, k * self.share[j], len(idx))
             out[idx] = np.where(den > 0.0, num / np.where(den > 0.0, den, 1.0), 0.0)
         return out
+
+
+WALLS_ON = os.environ.get("BNE_CW_WALLS", "on") != "off"
+WALL_DZ_M = (0.8, 1.6)  # m between two carriageways' heights: blended as before under the first, apart from the second on
+WALL_APART = (0.55, 0.67)   # of their paved half widths between their centre lines: nearer, they are one road (a fork's
+                        # mouth, a merge), blended as before; from the second on, two
+WALL_COS = 0.94         # (within 20 degrees of each other)
+WALL_STEP_M = 1.0
+WALL_RUN_M = 12.0       # m along the road past a wall's end over which it is gone (and the other road's next piece counts)
+WALL_PAD_M = 80.0       # m round a wall whose plans grade its points
+
+
+class Walls:
+    """Two carriageways side by side at different heights, their planned widths over each other (a one-way pair on a
+    terrace: Route 3 at Orio, 33.8594 N 130.7066 E, 5.8 m apart and 5.5 m up, the user's car wrecked there 2026-12-22):
+    equal in rank, grade_points gave the ground both share the mean of the two, waves of 1.4 m in the upper one's lane and
+    2 m of bank in the lower one's. Here each keeps its own surface up to the line midway between their edges, a wall
+    there. split(x, y) says which points are whose. Pure."""
+
+    def __init__(self, plans, rank_min):
+        self.grid, self.packs = None, {}
+        rows = []
+        for k, p in enumerate(plans):
+            rk = getattr(p, "rank", None)
+            xy = np.asarray(p.xy, np.float64)[:, :2]
+            if rk is None or rk < rank_min or len(xy) < 2:
+                continue
+            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+            if not s[-1] > WALL_STEP_M:
+                continue
+            m = int(s[-1] // WALL_STEP_M) + 2
+            a = np.arange(m) * (s[-1] / (m - 1))
+            q = np.stack([dnp.interp(a, s, xy[:, 0]), dnp.interp(a, s, xy[:, 1])], 1)
+            d = np.empty_like(q)
+            d[1:-1], d[0], d[-1] = q[2:] - q[:-2], q[1] - q[0], q[-1] - q[-2]
+            d /= np.maximum(dnp.hypot(d[:, 0], d[:, 1]), 1e-9)[:, None]
+            rows.append((np.full(m, k, np.int64), q, dnp.interp(a, s, np.asarray(p.z, np.float64)), d,
+                         np.full(m, float(np.max(np.asarray(p.half, np.float64)))), np.full(m, int(rk), np.int64),
+                         np.full(m, float(np.max(np.asarray(getattr(p, "road_half", p.half), np.float64))))))
+        if len(rows) < 2:
+            return
+        of, xy, z, d, half, rank, road = (np.concatenate([r[c] for r in rows]) for c in range(7))
+        g = _Grid(xy, 2.0 * float(half.max()))
+        got = []
+        for n in range(0, len(xy), 20000):
+            i, j = g.pairs(xy[n:n + 20000])
+            i = i + n
+            ok = (of[i] != of[j]) & (np.abs(rank[i] - rank[j]) <= 1) & (np.abs(z[i] - z[j]) > WALL_DZ_M[0])
+            i, j = i[ok], j[ok]
+            v = xy[i] - xy[j]
+            r = half[i] + half[j]
+            ok = (v[:, 0] * v[:, 0] + v[:, 1] * v[:, 1] < r * r) & (np.abs((d[i] * d[j]).sum(1)) >= WALL_COS)
+            i, j = i[ok], j[ok]
+            v = xy[i] - xy[j]
+            o = np.lexsort((v[:, 0] * v[:, 0] + v[:, 1] * v[:, 1], of[j], i))
+            i, j = i[o], j[o]
+            first = np.r_[True, (np.diff(i) != 0) | (np.diff(of[j]) != 0)] if len(i) else np.zeros(0, bool)
+            i, j, v = i[first], j[first], (xy[i] - xy[j])[first]
+            near = np.sqrt(v[:, 0] * v[:, 0] + v[:, 1] * v[:, 1]) / (road[i] + road[j])
+            got.append((i, of[j], np.abs(z[i] - z[j]), near))
+        i, other, dz, near = (np.concatenate([v[c] for v in got]) for c in range(4))
+        w = _smooth((dz - WALL_DZ_M[0]) / (WALL_DZ_M[1] - WALL_DZ_M[0])) \
+            * _smooth((near - WALL_APART[0]) / (WALL_APART[1] - WALL_APART[0]))
+        ok = w > 0.0
+        i, other, w = i[ok], other[ok], w[ok]
+        if not len(i):
+            return
+        # (along each road, its wall against each other one eased out over WALL_RUN_M)
+        first = np.r_[0, np.flatnonzero(np.diff(of)) + 1, len(of)]
+        rows, run = [], int(WALL_RUN_M / WALL_STEP_M)
+        o = np.lexsort((i, other, of[i]))
+        i, other, w = i[o], other[o], w[o]
+        cut = np.flatnonzero(np.r_[True, (np.diff(of[i]) != 0) | (np.diff(other) != 0), True])
+        for a, b in zip(cut[:-1].tolist(), cut[1:].tolist()):
+            p = int(np.searchsorted(first, i[a], "right")) - 1
+            v = np.zeros(first[p + 1] - first[p])
+            v[i[a:b] - first[p]] = w[a:b]
+            u = v.copy()
+            for m in range(1, min(run, len(v))):
+                t = 1.0 - _smooth(m / run)
+                np.maximum(u[m:], v[:-m] * t, out=u[m:])
+                np.maximum(u[:-m], v[m:] * t, out=u[:-m])
+            at = np.flatnonzero(u > 0.0)
+            rows.append((at + first[p], np.full(len(at), other[a], np.int64), u[at]))
+        i, other, w = (np.concatenate([r[c] for r in rows]) for c in range(3))
+        o = np.lexsort((other, i))
+        i, other, w = i[o], other[o], w[o]
+        # (every sample near a wall says whose a point is; those at one, against whom: n[k] rows from at[k] of other, w)
+        reach = 2.0 * float(half.max()) + WALL_STEP_M
+        lo, hi = xy[i].min(0) - 2.0 * reach, xy[i].max(0) + 2.0 * reach
+        kept = np.flatnonzero(((xy >= lo) & (xy <= hi)).all(1))
+        self.xy, self.of, self.half, self.road = xy[kept], of[kept], half[kept], road[kept]
+        self.at = np.searchsorted(i, kept)
+        self.n = np.searchsorted(i, kept, "right") - self.at
+        self.other, self.w = other, w
+        self.box = lo, hi
+        self.grid = _Grid(self.xy, float(half.max()) + WALL_STEP_M)
+
+    def split(self, x, y):
+        """[(points, the plans that give way, weight)]: the points on a carriageway's own side of a wall."""
+        if self.grid is None or not len(x):
+            return []
+        q = np.stack([np.asarray(x, np.float64), np.asarray(y, np.float64)], 1)
+        lo, hi = self.box
+        fin = np.flatnonzero(((q >= lo) & (q <= hi)).all(1))
+        out = {}
+        for n in range(0, len(fin), 20000):
+            idx = fin[n:n + 20000]
+            i, j = self.grid.pairs(q[idx])
+            v = q[idx][i] - self.xy[j]
+            dd = np.sqrt(v[:, 0] * v[:, 0] + v[:, 1] * v[:, 1])
+            ok = dd < self.half[j]
+            i, j, dd = i[ok], j[ok], (dd - self.road[j])[ok]
+            if not len(i):
+                continue
+            o = np.lexsort((j, dd, i))      # (each point's nearest sample: whose side it is on)
+            i, j = i[o], j[o]
+            head = np.r_[True, np.diff(i) != 0]
+            i, j = i[head], j[head]
+            for a, b in zip(i[self.n[j] > 0].tolist(), j[self.n[j] > 0].tolist()):
+                k = int(self.at[b])
+                m = k + int(self.n[b])
+                out.setdefault(tuple(self.other[k:m].tolist()), []).append((int(idx[a]), float(self.w[k:m].max())))
+        return [(np.array([v[0] for v in out[k]], np.int64), k, np.array([v[1] for v in out[k]], np.float64))
+                for k in sorted(out)]

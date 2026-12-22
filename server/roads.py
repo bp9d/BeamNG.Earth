@@ -1003,6 +1003,45 @@ def no_short_box(bare, kinds, s):
     return out
 
 
+TWIN_OPEN = os.environ.get("BNE_CW_TWIN_TUNNELS", "on") != "off"   # (grading.CW_TWIN_TUNNELS)
+TWIN_OPEN_GAP_M = 3.0
+TWIN_OPEN_COVER_M = 9.0
+TWIN_OPEN_RUN_M = 95.0
+
+
+def twin_open(xy, s, kinds, cover, lines):
+    """kinds with the covered samples within TWIN_OPEN_RUN_M of either end open while a line of lines [(points, reach)]
+    runs beside them (within its reach, within 20 degrees) under less than TWIN_OPEN_COVER_M of cover. Pure."""
+    xy = np.asarray(xy, np.float64)[:, :2]
+    s = np.asarray(s, np.float64)
+    out = np.array(kinds, np.int64)
+    if not lines or len(xy) < 3:
+        return out
+    d = np.empty_like(xy)
+    d[1:-1], d[0], d[-1] = xy[2:] - xy[:-2], xy[1] - xy[0], xy[-1] - xy[-2]
+    d = d / np.maximum(dnp.hypot(d[:, 0], d[:, 1]), 1e-9)[:, None]
+    by = np.zeros(len(xy), bool)
+    for ln, r in lines:
+        a, ab = ln[:-1], np.diff(ln, axis=0)
+        l2 = np.maximum((ab * ab).sum(1), 1e-12)
+        v = xy[:, None, :] - a[None]
+        t = (v * ab[None]).sum(2) / l2[None]
+        q = v - np.clip(t, 0.0, 1.0)[..., None] * ab[None]
+        by |= ((t >= 0.0) & (t <= 1.0) & (dnp.hypot(q[..., 0], q[..., 1]) <= r)
+               & (np.abs(d @ ab.T) >= 0.94 * np.sqrt(l2)[None])).any(1)
+    # (up to the other's portal, not past the end sample)
+    for idx in (range(len(xy)), range(len(xy) - 1, -1, -1)):
+        e = s[idx[0]]
+        run = []
+        for q in idx:
+            if abs(s[q] - e) > TWIN_OPEN_RUN_M or cover[q] >= TWIN_OPEN_COVER_M or not (by[q] or abs(s[q] - e) < 6.0):
+                break
+            run.append(q)
+        if run and by[run].any():
+            out[run] = 0
+    return out
+
+
 def skew_cover(xy, s, kinds, lines, halves, half):
     """kinds (cover_roads') with an open run at either end of the tunnel covered as the section it leads into, as far out
     as that section's face clears the carriageways over it (skew_portal_out: the same road, the same answer as
@@ -6848,6 +6887,14 @@ BURY_CLASSES = {"motorway", "motorway_link", "trunk", "trunk_link", "primary", "
 ROAD_OVER_ON = os.environ.get("BNE_TUNNEL_ROAD_OVER", "on") != "off"  # cover_roads: only roads over the tunnel's level
 BORE_FIT = os.environ.get("BNE_TUNNEL_BORE_FIT", "on") != "off"   # a tube no taller than the room under a road over it
 BORE_FIT_M = 0.7        # m kept between a tube's vault and a road over it (arch_raise's soil + 0.1)
+# (japan/profile) a tube under a ground road, its vault out of that road's lanes: read over the whole carriageway (_bore_fit
+# reads its centre line), the tunnel's floor lowered for it as far as its grade allows, then the tube no taller than the
+# room left (from MAJOR_LOW_H's 5 m down to UNDER_ROAD_MIN_H). Under the Kyushu Expressway at 33.7532 N 130.6449 E a
+# primary road's 5 m box, 4.2 m under the lanes, stood 1 m out of them (the user's car stopped by it from 200 km/h,
+# 2026-12-22). Where the carriageways are solved. BNE_TUBE_UNDER_ROAD=off: as before
+UNDER_ROAD_ON = os.environ.get("BNE_TUBE_UNDER_ROAD", "on") != "off"
+UNDER_ROAD_MIN_H = 3.0  # m: the lowest tube there (a car and a van)
+UNDER_ROAD_STEP_M = 1.0
 BORE_FIT_MAX_M = 250.0  # m: covered sections up to this long are fitted under the roads over them
 TUNNEL_FULL_H = 6.8     # m: roadmesh.TUNNEL_H (a full tube's height: the shorter ones are kept in heights)
 CHAIN_PORTAL_M = 3.0    # m: a tunnel part's end this near its own road's ground part is a portal (_chain_pins) ...
@@ -8933,6 +8980,16 @@ OBS_END_MAX_M = float(os.environ.get("BNE_OBS_END_MAX", "inf"))  # m a measured 
                         # its abutment, else the inference (inf: always eased onto it; 4 m made Springfield worse)
 
 
+# (japan/profile) a carriageway's deck meets the road that goes on from its end where that road was built: the deck's height
+# is its carriageway's profile's, the road's was moved after it (to a ramp beside it, by another cell's solve). Miyawaka
+# IC's loop ramp (33.7476 N 130.6092 E) met its deck with a 0.8-0.9 m wall at each end (the user's car stopped by it,
+# 2026-12-22), the Kyushu Expressway's deck at 33.7444 N 130.6286 E 0.25 m under its road. Where the carriageways are
+# solved. BNE_CW_ENDS_MET=off: as before
+ENDS_MET = os.environ.get("BNE_CW_ENDS_MET", "on") != "off"
+ENDS_MET_MIN_M = 0.03
+ENDS_MET_MAX_M = 1.5    # m: more is another road's ground
+ENDS_MET_JOIN_M = 1.0   # m: a ground road's end this near a deck's end goes on from it
+ENDS_MET_GRADE = 0.02   # the difference run out along the deck about this steep (all along a short one)
 DECK_Z_BESIDE = None    # (japan/profile) grading's: hook(frame, lines, zs, fids, specs) -> zs with those of the decks beside each
 DECK_Z_HOOK = None      # grading sets it (BNE_INTERCHANGE + carriageways): hook(frame, lines) -> [z (k,) or None] per
                         # deck line, in the frame's up metres
@@ -9630,6 +9687,51 @@ class BridgeProfiles:
                                              [k[0] for k, lines_ in ground.items() if k[1] == "r" for _ in lines_])
         return out
 
+    def _ends_met(self, comp, pool, zs, ground):
+        """(japan/profile, ENDS_MET) zs with each motorway or trunk family deck's end at the height of its own ground road
+        going on from it, as graded (_ground): the difference eased out along the deck."""
+        import crossings
+        if self.frame is None:
+            return zs
+        ends = {}               # deck key -> the ground roads' lines of its feature
+        for gk, lns in (ground or {}).items():
+            if len(gk) == 2 and gk[1] == "g":
+                ends.setdefault(str(gk[0]).rsplit(".", 1)[0], []).extend(lns)
+        out = []
+        for k, z in zip(comp, zs):
+            out.append(z)
+            xy = np.asarray(pool[k][1], np.float64)[:, :2]
+            if len(xy) < 2 or not _family_spec(pool[k][0]) or not np.isfinite(np.asarray(z, np.float64)).all():
+                continue
+            la, lo, _ = self.frame.enu_to_geodetic(xy[:1, 0], xy[:1, 1], 0.0)
+            if not crossings.on_at(float(np.asarray(la)[0]), float(np.asarray(lo)[0])):
+                continue
+            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+            z0 = np.asarray(z, np.float64)
+            new = z0.copy()
+            for e, i in ((0, 1), (-1, -2)):
+                best = None
+                for ln in ends.get(str(k[0]).rsplit(".", 1)[0], ()):
+                    ln = np.asarray(ln, np.float64).reshape(len(ln), -1)[:, :2]
+                    if len(ln) < 2:
+                        continue
+                    for a, b in ((0, 1), (-1, -2)):
+                        d = float(dnp.hypot(*(ln[a] - xy[e])))
+                        if d <= ENDS_MET_JOIN_M and (best is None or d < best[0]):
+                            u = ln[b] - ln[a]
+                            best = (d, ln[a] + u * min(1.0, 0.5 / max(float(dnp.hypot(*u)), 1e-9)))
+                if best is None:
+                    continue
+                g = (z0[e] - z0[i]) / max(abs(s[e] - s[i]), 1e-9)
+                dz = float(np.asarray(self._ground(best[1][None]), np.float64)[0]) - g * 0.5 - float(z0[e])
+                if not ENDS_MET_MIN_M <= abs(dz) <= ENDS_MET_MAX_M:
+                    continue
+                run = min(float(s[-1]), max(12.0, 1.5 * abs(dz) / ENDS_MET_GRADE))
+                t = np.clip(1.0 - (s if e == 0 else s[-1] - s) / run, 0.0, 1.0)
+                new += dz * t * t * (3.0 - 2.0 * t)
+            out[-1] = new
+        return out
+
     def _measured_required(self, lines, required, gl, ground, depth):
         """(japan/profile) _solve's clearances over the roads under a chain whose ends' ground measures its deck
         (crossings.measured_line): no more than it stands over them there."""
@@ -10157,6 +10259,8 @@ class BridgeProfiles:
         if DECK_Z_BESIDE is not None:
             zs = DECK_Z_BESIDE(self.frame, [pool[k][1] for k in comp], zs, [k[0] for k in comp],
                                [pool[k][0] for k in comp])
+        if ENDS_MET and DECK_Z_HOOK is not None and self.STRUCTURES:
+            zs = self._ends_met(comp, pool, zs, ground)
         # STAGED until every read the chain depends on is done: the parts' piers (_precommit: the ground under them)
         # and the chain's structure (_structure: the cells round it) can still read something short, and a part
         # published before them was taken by a reader or an adopter in another thread as complete (review,
@@ -11438,6 +11542,7 @@ class TunnelProfiles(BridgeProfiles):
                         kinds = no_short_box(bare, kinds, s)
                 kinds = self._cover_roads(xy, s, kinds, ground, (g if gc is None else gc) - floor)
                 kinds = self._skew_cover(pool[k][0], xy, s, kinds, ground)
+                kinds = self._twin_open(pool[k][0], xy, s, kinds, ground, (g if gc is None else gc) - floor)
                 if racedig.ON:          # (under a racetrack: dug under its band, the track's surface kept)
                     dug = self._race_dig(pool[k][0], xy, s, floor, kinds, ground)
                     if dug is not None:
@@ -11498,6 +11603,10 @@ class TunnelProfiles(BridgeProfiles):
                         room = min(room, fit)
                     if fit is not None and fit < th:
                         th = float(max(fit, low_h))
+                    if UNDER_ROAD_ON and not underwater and race_cap is None:
+                        was = floor
+                        floor, th = self._under_roads(pool[k][0], xy, s, floor, a, b, th, ground, pinned)
+                        cover = cover + (was - floor)
                 if race_cap is not None:    # (no vault through a racetrack's surface: racedig.MIN_TUBE_H at least)
                     th = racedig.tube_height(th, race_cap, floor, a, b)
                 if MAPPED_RANGES() and not underwater and th < roadmesh.TUNNEL_H - 0.05:
@@ -12005,6 +12114,64 @@ class TunnelProfiles(BridgeProfiles):
         room = room[np.isfinite(room)]
         return float(room.min()) if len(room) else None
 
+    def _room_under(self, xy, s, floor, ground):
+        """(japan/profile, UNDER_ROAD_ON) (arcs along s, m from the floor to BORE_FIT_M under the surface there) of the
+        covered section's samples under the carriageways of the ground roads crossing over it, or None: none does. A
+        road's height is its centre line's there (nearer its edge the ground may be the tunnel's own mouth dug in it)."""
+        xy = np.asarray(xy, np.float64)[:, :2]
+        s = np.asarray(s, np.float64)
+        if len(xy) < 2 or s[-1] - s[0] <= 2.0:
+            return None
+        at = np.linspace(s[0], s[-1], max(2, int(math.ceil((s[-1] - s[0]) / UNDER_ROAD_STEP_M)) + 1))
+        lo_, hi_ = xy.min(0), xy.max(0)
+        hits = []
+        for gk, lns in (ground or {}).items():
+            hw = self._hw.get(gk)
+            if hw is None:
+                continue
+            for ln in lns:
+                ln = np.asarray(ln, np.float64).reshape(len(ln), -1)[:, :2]
+                if len(ln) < 2 or (ln.min(0) > hi_).any() or (ln.max(0) < lo_).any():
+                    continue
+                for arc, sin in _line_hits(xy, s, ln):
+                    if sin >= TUNNEL_ROAD_MIN_SIN and s[0] + 0.5 < arc < s[-1] - 0.5:
+                        hits.append((arc, hw / sin))
+        if not hits:
+            return None
+        mid = np.array([h[0] for h in hits])
+        zr = np.asarray(self._ground(np.stack([dnp.interp(mid, s, xy[:, 0]), dnp.interp(mid, s, xy[:, 1])], 1)), np.float64)
+        top = np.full(len(at), np.inf)
+        for (arc, half), z in zip(hits, zr):
+            if np.isfinite(z):
+                m = np.abs(at - arc) <= half
+                top[m] = np.minimum(top[m], z)
+        ok = np.isfinite(top)
+        return (at[ok], top[ok] - dnp.interp(at[ok], s, floor) - BORE_FIT_M) if ok.any() else None
+
+    def _under_roads(self, spec, xy, s, floor, a, b, th, ground, pinned):
+        """(japan/profile, UNDER_ROAD_ON) (floor, th) of covered section a..b with its tube th tall clear of the roads over
+        it (_room_under): the floor lowered (dip_floor; not a carriageway's, its profile is solved) by as much of what
+        lacks as its grade allows, then th down to the room left, UNDER_ROAD_MIN_H at least."""
+        got = self._room_under(xy[a:b + 1], s[a:b + 1], floor[a:b + 1], ground)
+        if got is None or got[1].min() >= th - 1e-6:
+            return floor, th
+        import crossings
+        la, lo, _ = self.frame.enu_to_geodetic(np.asarray(xy)[:1, 0], np.asarray(xy)[:1, 1], 0.0)
+        if not crossings.on_at(float(np.asarray(la)[0]), float(np.asarray(lo)[0])):
+            return floor, th
+        if not _family_spec(spec):
+            low = got[1] < th
+            ia = int(np.clip(np.searchsorted(s, got[0][low].min(), side="right") - 1, a, b))
+            ib = int(np.clip(np.searchsorted(s, got[0][low].max(), side="left"), a, b))
+            lack = th - float(got[1].min())
+            for k in range(10, 0, -1):
+                dipped = dip_floor(s, floor, ia, ib, lack * k / 10, pinned)
+                if dipped is not None:
+                    floor = np.asarray(dipped, np.float64)
+                    break
+            got = self._room_under(xy[a:b + 1], s[a:b + 1], floor[a:b + 1], ground)
+        return floor, float(min(th, max(float(got[1].min()), UNDER_ROAD_MIN_H)))
+
     def _family_here(self, spec, xy):
         """(japan/profile) Is spec's road of the motorway or trunk family, its line xy where the carriageways are solved?"""
         if not _family_spec(spec):
@@ -12012,6 +12179,19 @@ class TunnelProfiles(BridgeProfiles):
         import crossings
         la, lo, _ = self.frame.enu_to_geodetic(np.asarray(xy)[:1, 0], np.asarray(xy)[:1, 1], 0.0)
         return crossings.on_at(float(np.asarray(la)[0]), float(np.asarray(lo)[0]))
+
+    def _twin_open(self, spec, xy, s, kinds, ground, cover):
+        """(japan/profile, TWIN_OPEN) kinds with the tunnel open from its portal as far as the other carriageway runs
+        beside it on the ground, too near for a tube's wall between them (TWIN_OPEN_GAP_M past the half widths) and under
+        less than TWIN_OPEN_COVER_M: the pair's portals side by side."""
+        if not TWIN_OPEN or not np.any(kinds) or not self._family_here(spec, xy):
+            return kinds
+        lines = []
+        for gk, ls in ground.items():
+            if str(self.__dict__.get("_gcls", {}).get(gk) or "").split("_")[0] in ("motorway", "trunk"):
+                r = float(self.__dict__.get("_hw", {}).get(gk) or 4.0) + spec.width / 2 + TWIN_OPEN_GAP_M
+                lines += [(np.asarray(l_, np.float64)[:, :2], r) for l_ in ls if len(l_) >= 2]
+        return twin_open(xy, s, kinds, cover, lines)
 
     def _skew_cover(self, spec, xy, s, kinds, ground):
         """(japan/profile) skew_cover of a motorway or trunk family tunnel where the carriageways are solved."""
