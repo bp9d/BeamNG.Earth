@@ -257,7 +257,7 @@ class SwitchTest(_MergeCase):
                           _overture((ring, {"class": "school", "name": "n", "roof_shape": "flat"})))
 
     def test_all_off_as_before(self):
-        self.switch(USAGE_ON=False, INHERIT_ON=False)
+        self.switch(USAGE_ON=False, INHERIT_ON=False, ROOFS_ON=False)
         out = self._merged()
         self.assertEqual(set(out.attrs), set(plateau_layer._TEXT) | set(plateau_layer._FLOAT)
                          | set(plateau_layer._FLAG))
@@ -268,20 +268,54 @@ class SwitchTest(_MergeCase):
         self.assertFalse(any(r[k] for k in plateau_layer._FLAG))
 
     def test_one_at_a_time(self):
-        self.switch(USAGE_ON=False, INHERIT_ON=True)
+        self.switch(USAGE_ON=False, INHERIT_ON=True, ROOFS_ON=False)
         r = self.row(self._merged(), "a")
         self.assertEqual((r["class"], r["name"]), ("school", "n"))
         self.switch(USAGE_ON=True, INHERIT_ON=False)
         r = self.row(self._merged(), "a")
         self.assertEqual((r["class"], r["subtype"], r["name"], r["roof_shape"]), ("house", "residential", "", ""))
+        self.switch(USAGE_ON=False, INHERIT_ON=False, ROOFS_ON=True)
+        r = self.row(self._merged(), "a")
+        self.assertEqual((r["class"], r["subtype"], r["name"]), ("", "building", ""))
+        self.assertIn(r["roof_shape"], ("flat", "gabled", "hipped"))
 
     def test_rules_key_follows_the_switches(self):
         keys = set()
         for u in (True, False):
             for i in (True, False):
-                self.switch(USAGE_ON=u, INHERIT_ON=i)
-                keys.add(plateau_layer.rules_key())
-        self.assertEqual(len(keys), 4)
+                for r in (True, False):
+                    self.switch(USAGE_ON=u, INHERIT_ON=i, ROOFS_ON=r)
+                    keys.add(plateau_layer.rules_key())
+        self.assertEqual(len(keys), 8)
+
+
+class RoofShapeTest(_MergeCase):
+    def test_shares_of_the_wooden_house_and_the_same_every_time(self):
+        gj = _gj(*[({"id": f"bldg_{i:04d}", "structure": 601, "usage": 411},
+                    _ring(20 * (i % 50), 20 * (i // 50), 10, 10)) for i in range(2000)])
+        shapes = [str(s) for s in self.merge(gj, None).attrs["roof_shape"]]
+        flat = shapes.count("flat")
+        self.assertAlmostEqual(flat / 2000, 0.12, delta=0.03)
+        self.assertAlmostEqual(shapes.count("hipped") / (2000 - flat), 0.25, delta=0.04)
+        self.assertEqual(shapes.count("flat") + shapes.count("hipped") + shapes.count("gabled"), 2000)
+        self.assertEqual([str(s) for s in self.merge(gj, None).attrs["roof_shape"]], shapes)
+
+    def test_left_alone(self):
+        wood = {"structure": 601, "usage": 411}
+        cases = {"lod2": ({**wood, "roof_shape": "skillion"}, (10, 10)), "rise": ({**wood, "roof_height": 2.0}, (10, 10)),
+                 "parts": ({**wood, "parts": [{"c": _ring(0, 0, 5, 5), "h": 3.0}]}, (10, 10)),
+                 "shop": ({"structure": 601, "usage": 402}, (10, 10)),
+                 "works": ({"structure": 604, "usage": 441}, (10, 10)), "small": (wood, (6, 6)),
+                 "large": (wood, (25, 25)), "long": (wood, (110, 5)), "unknown": ({"usage": 411}, (10, 10))}
+        out = self.merge(_gj(*[({"id": k, **p}, _ring(150 * i, 0, *size))
+                               for i, (k, (p, size)) in enumerate(cases.items())]), None)
+        for k in cases:
+            self.assertEqual(self.row(out, k)["roof_shape"], "skillion" if k == "lod2" else "", k)
+
+    def test_a_roof_from_overture_stays(self):
+        ring = _ring(0, 0, 10, 10)
+        out = self.merge(_gj(({"id": "a", "structure": 601}, ring)), _overture((ring, {"roof_shape": "pyramidal"})))
+        self.assertEqual(self.row(out, "a")["roof_shape"], "pyramidal")
 
 
 if __name__ == "__main__":

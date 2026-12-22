@@ -23,13 +23,15 @@ exists, else a new localized Features of PLATEAU's footprints plus the Overture 
 cover.
 
 What PLATEAU knows of a building goes into the columns buildings.plan reads (PLATEAU_ATTRS_DESIGN.md): its usage as
-class / subtype (USAGE_CLASS), and from the Overture building it replaces (the one whose centre is inside its outline,
+class / subtype (USAGE_CLASS), its structure and size as a roof_shape where no roof is measured (_roofs: plan() would
+predict ~40 % of Japan's houses flat, measured ~12 % of the wooden ones are), and from the Overture building it replaces (the one whose centre is inside its outline,
 _match) the name, the finer class and the mapped roof and materials, where PLATEAU has none. _usage, _structure and
-_year are kept as columns. Each rule has a switch (BNE_PLATEAU_USAGE, BNE_PLATEAU_INHERIT = 0); rules_key() puts them
-in the cache key.
+_year are kept as columns. Each rule has a switch (BNE_PLATEAU_USAGE, BNE_PLATEAU_INHERIT, BNE_PLATEAU_ROOFS = 0);
+rules_key() puts them in the cache key.
 """
 import functools
 import gzip
+import hashlib
 import json
 import logging
 import os
@@ -82,12 +84,14 @@ _COVER_CELL_M = 50.0        # m: the grid cell of the Overture-centre-in-PLATEAU
 
 USAGE_ON = os.environ.get("BNE_PLATEAU_USAGE", "1") != "0"      # usage -> class / subtype (_usage_class)
 INHERIT_ON = os.environ.get("BNE_PLATEAU_INHERIT", "1") != "0"  # what the replaced Overture building says (_inherit)
+ROOFS_ON = os.environ.get("BNE_PLATEAU_ROOFS", "1") != "0"      # structure -> roof_shape (_roofs)
 RULES = 1       # bump when a table, a share or the matching changes: cached tiles rebuild
 
 
 def rules_key():
     """The entry in mapdata.versions(): the rules' version, and the switches that are off."""
-    return f"{RULES}" + "".join(c for c, on in (("u", USAGE_ON), ("i", INHERIT_ON)) if not on)
+    return f"{RULES}" + "".join(c for c, on in (("u", USAGE_ON), ("i", INHERIT_ON), ("r", ROOFS_ON))
+                              if not on)
 
 
 # PLATEAU's bldg:usage -> (class, subtype) in Overture's words. 453 (defence), 454 (other) and unknown: none.
@@ -117,6 +121,20 @@ GENERIC_CLASSES = {"yes", "residential", "house", "detached", "apartments", "com
                    "industrial", "public", "civic"}
 _AREA_RATIO = (0.4, 2.5)    # Overture's area over PLATEAU's: the same building
 _SHED_RATIO = (0.6, 1.6)    # ... and nearer for a shed's or a greenhouse's class (a house would be drawn as one)
+
+# The share of flat roofs by uro:buildingStructureType: (under ROOF_LARGE_M2, from it). Measured on Kanazawa's LOD2
+# roofs, rounded (PLATEAU_ATTRS_DESIGN.md §2.4); the pitched rest ROOF_HIPPED hipped, else gabled.
+ROOF_FLAT = {
+    601: (0.12, 0.45),                                              # wood
+    605: (0.22, 0.45),                                              # light steel
+    604: (0.52, 0.80),                                              # steel
+    602: (0.57, 0.80), 603: (0.57, 0.80), 606: (0.57, 0.80),        # steel-reinforced / reinforced concrete, masonry
+    610: (0.40, 0.80),                                              # "not wood" (light steel houses and RC)
+}
+ROOF_HIPPED = 0.25
+ROOF_LARGE_M2 = 260.0
+_ROOF_M2 = (40.0, 600.0)    # smaller: plan()'s sheds; larger: left flat, so ground_pieces still splits a long one ...
+_ROOF_LONG_M = 100.0        # ... on a slope; nor one whose box is this long
 
 
 def _usage_class(usage, structure):
@@ -245,7 +263,7 @@ def _features_from_geojson(geojson, layer):
         out.attrs[name] = _floats(name)
     for name in _FLAG:
         out.attrs[name] = np.zeros(n, bool)
-    if USAGE_ON or INHERIT_ON:              # (all off: the columns as before)
+    if USAGE_ON or INHERIT_ON or ROOFS_ON:  # (all off: the columns as before)
         for name in ("usage", "structure", "year"):
             out.attrs["_" + name] = _floats(name)
     return out
@@ -393,6 +411,42 @@ def _inherit(feats, existing, match, frame):
         feats.attrs[k] = mapgeom.text_column(v)
 
 
+def _roll(key):
+    """A number in [0, 1) of a string, the same in every process."""
+    return int.from_bytes(hashlib.blake2b(key.encode(), digest_size=8).digest(), "big") / 2.0 ** 64
+
+
+def _roofs(feats, geojson, frame):
+    """A roof_shape for feats' PLATEAU rows that have none (no LOD2 shape, no rise, no parts, nothing from Overture):
+    flat / hipped / gabled in ROOF_FLAT's shares for their structure and size, chosen by the building's id. Not for
+    sheds, halls, churches and shops (plan()'s own rules for them), nor where the structure is unknown."""
+    import buildings            # (lazy, as in _inherit)
+    own_rules = (buildings.SHED_CLASSES | buildings.INDUSTRIAL_CLASSES | buildings.BARN_CLASSES
+                 | set(buildings.CHURCH_CLASSES) | buildings.GREENHOUSE_CLASSES | buildings.SHOP_CLASSES | {"parking"})
+    with_parts = {str(f.get("properties", {}).get("id", "")) for f in geojson.get("features", ())
+                  if f.get("properties", {}).get("parts")}
+    shapes = feats.attrs["roof_shape"].tolist()
+    cls, ids = feats.attrs["class"].tolist(), feats.attrs["src_record"].tolist()
+    structure, rise = feats.attrs["_structure"].tolist(), feats.attrs["roof_height"].tolist()
+    boxes = feats.boxes(frame).tolist()
+    xy = feats.xy_in(frame).tolist()
+    for j, shape in enumerate(shapes):
+        flat = ROOF_FLAT.get(structure[j])          # (NaN: unknown)
+        if shape or flat is None or np.isfinite(rise[j]) or ids[j] in with_parts or cls[j].lower() in own_rules:
+            continue
+        x0, y0, x1, y1 = boxes[j]
+        if not max(x1 - x0, y1 - y0) < _ROOF_LONG_M:
+            continue
+        area = _area(_outer_rings(feats, xy, j))
+        if not _ROOF_M2[0] <= area <= _ROOF_M2[1]:
+            continue
+        if _roll(f"{ids[j]}|roof") < flat[area >= ROOF_LARGE_M2]:
+            shapes[j] = "flat"
+        else:
+            shapes[j] = "hipped" if _roll(f"{ids[j]}|hip") < ROOF_HIPPED else "gabled"
+    feats.attrs["roof_shape"] = mapgeom.text_column(shapes)
+
+
 _logged = False
 
 
@@ -405,10 +459,12 @@ def load_and_merge_plateau_buildings(key, existing_feats, frame):
     if not os.path.exists(path):
         return existing_feats
     try:
-        feats = _features_from_geojson(_geojson(path), "buildings")
+        geojson = _geojson(path)
+        feats = _features_from_geojson(geojson, "buildings")
         if feats is None or len(feats) == 0:
             return existing_feats
         feats = feats.localize(frame)
+        kept = None
         if existing_feats is not None and len(existing_feats):
             # keep the Overture buildings whose centre is not inside a PLATEAU footprint
             p_boxes = feats.boxes(frame)
@@ -417,8 +473,10 @@ def load_and_merge_plateau_buildings(key, existing_feats, frame):
             if INHERIT_ON:
                 _inherit(feats, existing_feats, _match(existing_feats, feats, frame), frame)
             kept = _select(existing_feats, ~covered)
-            if kept is not None and len(kept):
-                feats = mapgeom.concat(kept, feats)
+        if ROOFS_ON:                        # (after _inherit: an Overture roof goes first)
+            _roofs(feats, geojson, frame)
+        if kept is not None and len(kept):
+            feats = mapgeom.concat(kept, feats)
         feats.__dict__["_plateau"] = True
         if not _logged:
             log.info("plateau_layer: PLATEAU buildings active (e.g. %d for %s)", len(feats), key)
