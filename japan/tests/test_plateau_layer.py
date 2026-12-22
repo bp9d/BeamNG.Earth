@@ -257,7 +257,7 @@ class SwitchTest(_MergeCase):
                           _overture((ring, {"class": "school", "name": "n", "roof_shape": "flat"})))
 
     def test_all_off_as_before(self):
-        self.switch(USAGE_ON=False, INHERIT_ON=False, ROOFS_ON=False)
+        self.switch(USAGE_ON=False, INHERIT_ON=False, ROOFS_ON=False, SURVEYED_ON=False, STORES_ON=False)
         out = self._merged()
         self.assertEqual(set(out.attrs), set(plateau_layer._TEXT) | set(plateau_layer._FLOAT)
                          | set(plateau_layer._FLAG))

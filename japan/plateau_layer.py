@@ -86,12 +86,15 @@ _COVER_CELL_M = 50.0        # m: the grid cell of the Overture-centre-in-PLATEAU
 USAGE_ON = os.environ.get("BNE_PLATEAU_USAGE", "1") != "0"      # usage -> class / subtype (_usage_class)
 INHERIT_ON = os.environ.get("BNE_PLATEAU_INHERIT", "1") != "0"  # what the replaced Overture building says (_inherit)
 ROOFS_ON = os.environ.get("BNE_PLATEAU_ROOFS", "1") != "0"      # structure -> roof_shape (_roofs)
-RULES = 2       # bump when a table, a share or the matching changes: cached tiles rebuild
+SURVEYED_ON = os.environ.get("BNE_PLATEAU_SURVEYED", "1") != "0"    # not judged as machine-learned outlines (_surveyed)
+STORES_ON = os.environ.get("BNE_PLATEAU_STORES", "1") != "0"    # large stores: annexes, parking storeys (_stores)
+RULES = 3       # bump when a table, a share or the matching changes: cached tiles rebuild
 
 
 def rules_key():
     """The entry in mapdata.versions(): the rules' version, and the switches that are off."""
-    return f"{RULES}" + "".join(c for c, on in (("u", USAGE_ON), ("i", INHERIT_ON), ("r", ROOFS_ON))
+    return f"{RULES}" + "".join(c for c, on in (("u", USAGE_ON), ("i", INHERIT_ON), ("r", ROOFS_ON),
+                                                 ("s", SURVEYED_ON), ("t", STORES_ON))
                               if not on)
 
 
@@ -151,6 +154,72 @@ def _usage_class(usage, structure):
     if structure is not None and structure in _LIGHT and usage in USAGE_CLASS_LIGHT:
         return USAGE_CLASS_LIGHT[usage]
     return USAGE_CLASS.get(int(usage), ("", ""))
+
+
+# A large store of three storeys or more in Japan's suburbs: two of shops, its car park over them (Munakata's You Me Town:
+# five storeys, three of them parking, and its roof). buildings._store_parking draws it; the towns' department
+# stores are told apart there, by how built up the place is.
+STORE_USAGE = (402, 404)
+STORE_MIN_M2 = 3000.0
+STORE_FLOORS = (3, 8)
+STORE_SHOP_FLOORS = 2
+STORE_HEIGHT_M = (11.0, 45.0)
+# An outline PLATEAU gives no usage, against a large store's wall, is part of it (Munakata's arcade: 110 x 36 m)
+ANNEX_M2 = (100.0, 1.0)         # at least this large, and no larger than the store times this
+STORE_ANNEX = 0.5               # its _store: a store's walls, no parking over it
+ANNEX_GAP_M = 1.0
+ANNEX_SHARE = 0.2               # of its outline this near the store's
+ANNEX_FLOOR_M = 5.0
+
+
+def _near_ring(xy, ring):
+    """The distance of each point xy (n, 2) to the closed ring (k, 2)."""
+    a, d = ring, np.roll(ring, -1, 0) - ring
+    v = xy[:, None] - a[None]
+    t = np.clip((v * d).sum(2) / np.maximum((d * d).sum(1), 1e-9), 0.0, 1.0)
+    return np.sqrt(((v - t[:, :, None] * d) ** 2).sum(2)).min(1)
+
+
+def _stores(feats, frame):
+    """The parking storeys of the large stores (the column _store: how many, STORE_ANNEX for an annex, nan elsewhere), and a store's usage for
+    the outlines without one against its wall."""
+    n = len(feats)
+    col = np.full(n, np.nan, np.float32)
+    usage, h = np.asarray(feats.attrs["_usage"], float), np.asarray(feats.attrs["height"], float)
+    big = np.isin(usage, STORE_USAGE)
+    if big.any():
+        xy, bb = feats.xy_in(frame).tolist(), feats.boxes(frame)
+        big &= (bb[:, 2] - bb[:, 0]) * (bb[:, 3] - bb[:, 1]) >= STORE_MIN_M2
+        cls = feats.attrs["class"].tolist()
+        sub = feats.attrs["subtype"].tolist()
+        for j in np.flatnonzero(big).tolist():
+            rings = _outer_rings(feats, xy, j)
+            area = _area(rings)
+            if area < STORE_MIN_M2:
+                continue
+            nf = feats.attrs["num_floors"][j]
+            if STORE_FLOORS[0] <= nf <= STORE_FLOORS[1] and STORE_HEIGHT_M[0] <= h[j] <= STORE_HEIGHT_M[1]:
+                col[j] = nf - STORE_SHOP_FLOORS
+            near = (bb[:, 0] <= bb[j, 2] + 1) & (bb[:, 2] >= bb[j, 0] - 1) & (bb[:, 1] <= bb[j, 3] + 1) \
+                & (bb[:, 3] >= bb[j, 1] - 1) & ~np.isfinite(usage)
+            for k in np.flatnonzero(near).tolist():
+                theirs = _outer_rings(feats, xy, k)
+                if cls[k] or not ANNEX_M2[0] <= _area(theirs) <= ANNEX_M2[1] * area:
+                    continue
+                r = np.asarray(theirs[0], float)[:, :2]
+                a, b = r, np.roll(r, -1, 0)
+                pts = np.concatenate([a + (b - a) * s for s in np.linspace(0, 1, 9)[:-1]])
+                w = np.tile(np.hypot(*(b - a).T), 8)        # (by length: a side of many corners counts once)
+                close = np.min([_near_ring(pts, np.asarray(q, float)[:, :2]) for q in rings], 0) <= ANNEX_GAP_M
+                if w[close].sum() < ANNEX_SHARE * w.sum():
+                    continue
+                cls[k], sub[k] = _usage_class(usage[j], np.nan)
+                feats.attrs["_usage"][k] = usage[j]
+                col[k] = STORE_ANNEX
+                if not feats.attrs["num_floors"][k] > 0 and h[k] > 0:
+                    feats.attrs["num_floors"][k] = max(1, round(h[k] / ANNEX_FLOOR_M))
+        feats.attrs["class"], feats.attrs["subtype"] = mapgeom.text_column(cls), mapgeom.text_column(sub)
+    feats.attrs["_store"] = col
 
 
 def _path(key):
@@ -591,6 +660,10 @@ def load_and_merge_plateau_buildings(key, existing_feats, frame):
                 covered[list(detailed)] = False
             stay = np.flatnonzero(~covered)
             kept = _select(existing_feats, ~covered)
+        if STORES_ON and USAGE_ON:
+            _stores(feats, frame)
+        if SURVEYED_ON:
+            feats.attrs["_surveyed"] = np.ones(len(feats), np.float32)
         if ROOFS_ON:                        # (after _inherit: an Overture roof goes first)
             _roofs(feats, geojson, frame)
         if detailed:
