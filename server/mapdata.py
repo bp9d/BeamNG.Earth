@@ -73,6 +73,7 @@ import dnp
 
 import geodesy
 import gradesep
+import japanmods
 import mapcells
 import mapgeom
 import maprasters
@@ -1114,6 +1115,11 @@ class MapData:
             v["street_edges"] = europewalks.VERSION
         if levelways.ON:
             v["levelways"] = levelways.VERSION
+        if japanmods.gsidem() is not None:      # (Japan's own lamp posts, citylamps.G_JP: keyed only with the provider)
+            import citylamps
+            v["jplamps"] = citylamps.JP_VERSION
+            import railways
+            v["jprails"] = railways.JP_LIFTED_VERSION   # (Japan's abandoned lines left out: railways._lifted_in_japan)
         if not osmml.ON:                        # (every machine-learned outline kept: keyed only while off)
             v["osm_over_ml"] = False
         v["dem"] = dem_identity()               # (the elevation the plans, facts and tiles are made on: pinned per release)

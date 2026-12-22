@@ -1,0 +1,62 @@
+{
+  "bne_lamp_jp_pole": {
+    "name": "bne_lamp_jp_pole",
+    "mapTo": "bne_lamp_jp_pole",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "78670814-2fb9-5f64-be2b-404dd75c7dae",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.66,
+          0.68,
+          0.68,
+          1.0
+        ],
+        "metallicFactor": 0.6,
+        "roughnessFactor": 0.5
+      }
+    ],
+    "doubleSided": false
+  },
+  "bne_lamp_jp_head": {
+    "name": "bne_lamp_jp_head",
+    "mapTo": "bne_lamp_jp_head",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "b3ed7056-dd46-5977-a790-22a2205142d1",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.36,
+          0.37,
+          0.38,
+          1.0
+        ],
+        "metallicFactor": 0.1,
+        "roughnessFactor": 0.4
+      }
+    ],
+    "doubleSided": false
+  },
+  "bne_lamp_jp_lens": {
+    "name": "bne_lamp_jp_lens",
+    "mapTo": "bne_lamp_jp_lens",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "5126930c-4e7a-5ef8-bdbe-c3737b9c2d2a",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.85,
+          0.86,
+          0.84,
+          1.0
+        ],
+        "metallicFactor": 0.1,
+        "roughnessFactor": 0.4
+      }
+    ],
+    "doubleSided": false
+  }
+}

@@ -40,10 +40,10 @@ core_trafficSignals = {
   end,
 }
 
-local function apply(left)
+local function apply(left, flag)
   graph = { nodes = { j = { 0, 0, 0, 4 }, s = { 0, -80, 0, 4 } },
     edges = { { 's', 'j', 0, 1, 1, 13, 1, 4 } },
-    signals = { { j = 'j', kind = 'signal', app = { { 's', 2, -10, 0, 0, 1, 0, 8, -10, 0, 0, left and 1 or nil } } } },
+    signals = { { j = 'j', kind = 'signal', app = { { 's', 2, -10, 0, 0, 1, 0, 8, -10, 0, 0, flag or (left and 1 or nil) } } } },
     rules = { rightHandDrive = left } }
   T.check(N.onMessage({ anchorId = 1, serial = 1, path = '/graph' }, 1), 'graph accepted')
   local b = { -500, -500, 500, 500 }
@@ -62,4 +62,13 @@ T.check(not trees.suppress('stop', 8, -10) and not trees.suppress('signal_left',
 T.check(refreshed.signal and refreshed.signal_left, 'both static groups refreshed after graph apply')
 apply(true)
 T.check(#made == 2, 'reflected head reused too')
+apply(true, 2)
+T.check(#made == 3 and made[3].asset == N.SIGNAL_SHAPE_JP, "Japan's flag uses Japan's lit head")
+T.check(trees.suppress('jp_signal', 8, -10) and refreshed.jp_signal, "Japan's static signal suppressed there")
+local fe = FS.fileExists
+FS.fileExists = function(self, p) if p == N.SIGNAL_SHAPE_JP then return false end return fe(self, p) end
+apply(false)            -- (another head there: an unchanged one is reused, whatever its file)
+apply(true, 2)
+T.check(#made == 5 and made[5].asset == shape.LEFT .. '.dae', "without Japan's shape: the reflected stock head")
+FS.fileExists = fe
 T.done('test_signal_heads')

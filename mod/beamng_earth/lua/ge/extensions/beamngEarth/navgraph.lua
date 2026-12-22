@@ -452,6 +452,9 @@ M.SIGNAL_TYPE = 'lightsBasic'
 -- the switchable head (the stock boom, instanced_trafficlight material): one TSStatic per approach where the
 -- road tile's static boom stands (trees.lua's signal group is hidden while these exist)
 M.SIGNAL_SHAPE = '/art/shapes/objects/s_trafficlight_boom_sn.dae'
+-- Japan's (approach flag 2, server navgraph._signals): the horizontal head on its arm, its lenses on the stock
+-- switchable material (japan/build_jp_props.py)
+M.SIGNAL_SHAPE_JP = '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_signal_lit.dae'
 local heads = {}        -- instance name -> {id, x, y}: the heads in the scene (kept across applies)
 local seenHeads = {}
 
@@ -470,7 +473,9 @@ end
 local function makeHead(inst, a)
   if not a[8] or not inst.createSignalObject then return end
   local shape = M.SIGNAL_SHAPE
-  if a[12] == 1 then
+  if a[12] == 2 and FS and FS:fileExists(M.SIGNAL_SHAPE_JP) then
+    shape = M.SIGNAL_SHAPE_JP
+  elseif a[12] == 1 or a[12] == 2 then
     local left = require('beamngEarth/signalshape').ensureLeft()
     if not left then return end
     shape = left .. '.dae'
@@ -767,6 +772,7 @@ local function applySignals(nodes)
     local t5 = wall()
     trees.refresh('signal')            -- (only the tiles with signal items: suppress hides nothing else)
     trees.refresh('signal_left')
+    trees.refresh('jp_signal')         -- (Japan's static signals: the switchable stock heads stand there)
     stats.sigTreesMs = wall() - t5
   end)
   stats.signalsMs = wall() - t1
@@ -779,7 +785,7 @@ end
 -- it only for those). Its cells are keyed by one number (cx * 2^26 + cy), not the string 'cx,cy': it runs for every
 -- signal row a tree pass looks at, nine string keys a row of garbage before (tq549).
 local SIG_K = 67108864
-local SIG_GROUPS = { signal = true, signal_left = true }
+local SIG_GROUPS = { signal = true, signal_left = true, jp_signal = true }
 function M.signalSuppress(heads)
   local grid = {}
   for _, h in pairs(heads) do
@@ -787,7 +793,7 @@ function M.signalSuppress(heads)
     if k == k then grid[k] = true end         -- (an infinite place: no NaN table key)
   end
   return function(g, x, y)
-    if g ~= 'signal' and g ~= 'signal_left' then return false end
+    if not SIG_GROUPS[g] then return false end
     local cx, cy = math.floor(x / 4), math.floor(y / 4)
     for dx = -1, 1 do for dy = -1, 1 do if grid[(cx + dx) * SIG_K + (cy + dy)] then return true end end end
     return false

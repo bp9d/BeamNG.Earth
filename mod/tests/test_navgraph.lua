@@ -753,8 +753,9 @@ do
       if fn(g, x, y) then hid = hid + 1 end
     end
     T.check(same and hid > 100, 'signalSuppress: the same answers as the string grid (' .. hid .. ' hidden of 20,000)')
-    T.check(type(groups) == 'table' and groups.signal and groups.signal_left and next(groups, next(groups, next(groups))) == nil
-      and not groups.deciduous, 'signalSuppress: its groups are signal and signal_left only')
+    T.check(type(groups) == 'table' and groups.signal and groups.signal_left and groups.jp_signal
+      and next(groups, next(groups, next(groups, next(groups)))) == nil
+      and not groups.deciduous, 'signalSuppress: its groups are signal, signal_left and jp_signal (Japan) only')
     collectgarbage('collect')
     collectgarbage('stop')
     local kb = collectgarbage('count')

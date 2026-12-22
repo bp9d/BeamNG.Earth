@@ -180,6 +180,7 @@ import heightmap  # noqa: E402
 import l0roads  # noqa: E402
 import staging  # noqa: E402
 import imagery as imagerymod  # noqa: E402
+import japanmods  # noqa: E402
 import matslots as matslotsmod  # noqa: E402
 import maptiles as maptilesmod  # noqa: E402
 import geocode as geocodemod  # noqa: E402
@@ -4158,6 +4159,12 @@ class Server:
                     Server.pole_profile(self, anchor), anchor.frame)))
             except Exception as ex:
                 log.warning("rail station furniture: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
+            try:
+                jm = japanmods.monorail()
+                if jm is not None:      # (Japan's monorail viaducts: japan/monorail.py)
+                    props.extend(jm.rows(anchor.frame, self.mapdata, box, elev))
+            except Exception as ex:
+                log.warning("monorail viaduct: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
             import industry
             garage_sound = (garage_sound + industry.refinery_sound_rows(anchor.frame, tx, ty, self.mapdata, elev)
                             + industry.power_plant_sound_rows(anchor.frame, tx, ty, self.mapdata, elev))
@@ -4182,7 +4189,8 @@ class Server:
         racedig.tile_clear(anchor.frame, cells, props, wires, elev, self.mapdata)
         return roadsmod.write_tile(self.out_dir, self.vfs_dir, aid, tx, ty, chunks, walks if self.sidewalks else None,
                                    mesh, dmesh, bld, props, wires, park, tunnel_mesh=tmesh, fuel=fuel,
-                                   rail_mesh=rmesh, guardrail_rows=guardrail_rows, garage_sound=garage_sound,
+                                   rail_mesh=rmesh, guardrail_rows=guardrailsmod.japan_rows(guardrail_rows, self.country(anchor)),
+                                   garage_sound=garage_sound,
                                    custom_entries=custom_entries, signs=signs, wells=oil_wells, bld_none=bool(self.buildings),
                                    barrier_mesh=barrier_mesh, barrier_chunks=barrier_chunks,
                                    bus_col=blockworker._station_collision(anchor.frame, box, elev, self.mapdata)

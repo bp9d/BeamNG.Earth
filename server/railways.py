@@ -839,9 +839,38 @@ def _drawn_cols(feats):
         fl = (np.ascontiguousarray(t.feature, np.int64), np.ascontiguousarray(t.start, np.float64),
               np.ascontiguousarray(t.end, np.float64), _str_rows(t.value))
     plain, br, w = fast._ef.rail_drawn_cols(len(feats), *(_str_rows(c) for c in src[:4]), fl, RAIL_LIFECYCLE)
-    cols = (plain.tolist(), br.tolist(), w.tolist())
+    cols = _lift_in_japan(feats, (plain.tolist(), br.tolist(), w.tolist()))
     feats.__dict__["_rail_drawn"] = (src, cols)
     return cols
+
+
+def _lift_in_japan(feats, cols):
+    """_drawn_cols' (plain, bridges, wear) with Japan's abandoned lines (wear 2) not drawn (_lifted_in_japan), in place."""
+    plain, br, w = cols
+    for i, wi in enumerate(w):
+        if wi == 2 and (plain[i] >= 0 or br[i] >= 0) and _lifted_in_japan(feats, i):
+            plain[i] = br[i] = -1
+    return cols
+
+
+JP_LIFTED_VERSION = 1      # (mapdata.versions()' "jprails" while the japan/ provider is present)
+
+
+def _lifted_in_japan(feats, i):
+    """Is abandoned line i inside Japan (the japan/ provider's gsidem.in_japan)? Japan's abandoned lines have their rails
+    lifted: Fukuoka's trams, gone since 1979, lay rusted across Sumiyoshi-dori by Hakata station (the user,
+    2026-11-27: "博多駅近辺に路面電車は走っていません")."""
+    import japanmods
+    g = japanmods.gsidem()
+    if g is None:
+        return False
+    cx, cy = feats.attrs.get("cx"), feats.attrs.get("cy")
+    if cx is not None and cy is not None and np.isfinite(cx[i]) and np.isfinite(cy[i]):
+        lon, lat = float(cx[i]), float(cy[i])
+    else:
+        ll = np.asarray(feats.parts(i)[0][0], np.float64)
+        lon, lat = float(ll[:, 0].mean()), float(ll[:, 1].mean())
+    return bool(g.in_japan(lat, lon))
 
 
 def drawn(feats, i, bridges=False):

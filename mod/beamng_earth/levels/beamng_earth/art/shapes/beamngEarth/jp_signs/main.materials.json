@@ -1,0 +1,122 @@
+{
+  "bne_jp_stop_face": {
+    "name": "bne_jp_stop_face",
+    "mapTo": "bne_jp_stop_face",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "7b711744-0609-5808-b2cd-3ce9272f75e7",
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/jp_signs/bne_jp_stop.png",
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "roughnessFactor": 0.48,
+        "metallicFactor": 0.0,
+        "retroreflectivity": 0.8
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_jp_sign_steel": {
+    "name": "bne_jp_sign_steel",
+    "mapTo": "bne_jp_sign_steel",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "605fcfcb-284e-5e58-99f5-56bc6ab19955",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.62,
+          0.64,
+          0.65,
+          1
+        ],
+        "metallicFactor": 0.6,
+        "roughnessFactor": 0.45
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_jp_sign_back": {
+    "name": "bne_jp_sign_back",
+    "mapTo": "bne_jp_sign_back",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "95342083-591f-5242-9ae9-d116f6cb5930",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.55,
+          0.57,
+          0.58,
+          1
+        ],
+        "metallicFactor": 0.5,
+        "roughnessFactor": 0.55
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_jp_guardrail_white": {
+    "name": "bne_jp_guardrail_white",
+    "mapTo": "bne_jp_guardrail_white",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "dcf84876-2dc0-5f56-a6fa-a256b4a9c534",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.8,
+          0.81,
+          0.8,
+          1
+        ],
+        "normalMap": "/assets/materials/trim/metal/m_italy_guardrails/t_italy_guardrails_nm.normal.png",
+        "roughnessFactor": 0.45,
+        "metallicFactor": 0.05,
+        "vertColor": true
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "bne_jp_letters_blue": {
+    "name": "bne_jp_letters_blue",
+    "mapTo": "bne_jp_letters_blue",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "c68dbf51-bbdc-5148-aeba-82df46dd819d",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.0,
+          0.06,
+          0.3,
+          1.0
+        ],
+        "roughnessFactor": 0.65,
+        "metallicFactor": 0.0,
+        "opacityMap": "/levels/beamng_earth/art/shapes/beamngEarth/roadside/sign_letters_o.data.dds",
+        "opacityFactor": 1.0
+      },
+      {},
+      {},
+      {}
+    ],
+    "castShadows": false,
+    "alphaTest": true,
+    "alphaRef": 64,
+    "translucent": false
+  }
+}

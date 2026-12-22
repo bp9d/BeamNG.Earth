@@ -356,6 +356,26 @@ M.CATALOG = {
   -- the local lamp posts of Europe and its neighbours (server citylamps.py; tools/build_city_lamps.py)
   eu_lamp_steel = { { '/levels/beamng_earth/art/shapes/beamngEarth/city_lamps/bne_lamp_eu_steel', 9.0 } },
   eu_lamp_concrete = { { '/levels/beamng_earth/art/shapes/beamngEarth/city_lamps/bne_lamp_eu_concrete', 9.0 } },
+  -- Japan's road lighting post (server citylamps.G_JP; japan/build_jp_lamps.py: ベンド型, a flat LED luminaire)
+  jp_lamp_bend = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_lamps/bne_lamp_jp_bend', 9.0 } },
+  -- Japan's signal (server poleprofiles.japan_signals; japan/build_jp_props.py: the horizontal head on an arm, unlit) and
+  -- monorail viaduct (japan/monorail.py: a beam piece every 10 m, a pier every 30 m)
+  jp_signal = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_signal', 9.4 } },
+  -- Japan's stop sign (japan/build_jp_stop.py: 330-A, 止まれ / STOP; poleprofiles.japan_signals)
+  jp_stop = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_signs/bne_jp_stop', 3.0 } },
+  jp_monorail_beam = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_beam', 1.6 } },
+  jp_monorail_pier = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier', 9.5 } },
+  -- (the offset piers beside the street, their arm 3 to 15 m out to the beam)
+  jp_monorail_pier_a3 = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier_a3', 9.5 } },
+  jp_monorail_pier_a6 = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier_a6', 9.5 } },
+  jp_monorail_pier_a9 = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier_a9', 9.5 } },
+  jp_monorail_pier_a12 = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier_a12', 9.5 } },
+  jp_monorail_pier_a15 = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier_a15', 9.5 } },
+  -- (a double track's T piers, the beams 4 to 7 m apart)
+  jp_monorail_pier_t4 = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier_t4', 9.5 } },
+  jp_monorail_pier_t5 = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier_t5', 9.5 } },
+  jp_monorail_pier_t6 = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier_t6', 9.5 } },
+  jp_monorail_pier_t7 = { { '/levels/beamng_earth/art/shapes/beamngEarth/jp_props/bne_jp_monorail_pier_t7', 9.5 } },
   pole = { { '/levels/automation_test_track/art/shapes/objects/s_powerpole_3wire', 9.2 } },
   -- optional French demo (server poleprofiles.py): original mesh, three LODs, one lean collision hull
   pole_concrete_recessed = { { '/levels/beamng_earth/art/shapes/beamngEarth/regional_poles/bne_pole_concrete_recessed', 8.5 } },
@@ -533,6 +553,11 @@ M.CATALOG.guardrail_end = { { '/art/shapes/objects/italy_guardrails_basic_end_cc
 M.CATALOG.guardrail_back = { { '/art/shapes/objects/italy_guardrails_basic', 0.9 } }
 M.CATALOG.guardrail_back_start = { { '/art/shapes/objects/italy_guardrails_basic_end_ccw', 0.9 } }
 M.CATALOG.guardrail_back_end = { { '/art/shapes/objects/italy_guardrails_basic_end_cw', 0.9 } }
+-- Japan's white rails (server guardrails.japan_rows): the same pieces, derived white on first use (jpguardrail.lua)
+for g, stock in pairs(require('beamngEarth/jpguardrail').STOCK) do
+  M.CATALOG[g] = { { '/art/shapes/objects/' .. stock, 0.9 } }
+  M.GROUP_MAX_M[g] = 4000
+end
 -- Collision is enabled only inside M.SOLID_M by the common Forest-item path; farther rails stay render-only.
 M.GROUP_MAX_M.guardrail = 4000
 M.GROUP_MAX_M.guardrail_start = 4000
@@ -735,6 +760,14 @@ M.GROUP_MAX_M.golfflag = 400
 M.GROUP_MAX_M.vine = 450
 M.GROUP_MAX_M.vine_row = 450
 M.GROUP_MAX_M.creosote = 250       -- (as the other shrubs)
+M.GROUP_MAX_M.jp_signal = 500      -- (as the stock boom)
+M.GROUP_MAX_M.jp_monorail_beam, M.GROUP_MAX_M.jp_monorail_pier = 2500, 1500
+M.GROUP_MAX_M.jp_monorail_pier_a3, M.GROUP_MAX_M.jp_monorail_pier_a6, M.GROUP_MAX_M.jp_monorail_pier_a9 = 1500, 1500, 1500
+M.GROUP_MAX_M.jp_monorail_pier_a12, M.GROUP_MAX_M.jp_monorail_pier_a15 = 1500, 1500
+for _, t in ipairs({ 't4', 't5', 't6', 't7' }) do M.GROUP_MAX_M['jp_monorail_pier_' .. t] = 1500 end
+M.NO_COLLIDE.jp_monorail_beam = true   -- (9.5 m up)
+M.ONE_SPELLING.jp_signal = true
+M.GROUP_MAX_M.jp_stop, M.ONE_SPELLING.jp_stop = 300, true      -- (as the stock stop sign)
 M.NO_COLLIDE.creosote = true
 M.CATALOG.straw_s, M.CATALOG.silage_s = M.CATALOG.straw_n, M.CATALOG.silage_n
 for _, g in ipairs({ 'straw_n', 'straw_s', 'silage_n', 'silage_s' }) do M.GROUP_MAX_M[g] = 400; M.ONE_SPELLING[g] = true end
@@ -842,6 +875,9 @@ local MATERIALS = {
   '/levels/beamng_earth/art/shapes/beamngEarth/europe_infrastructure',
   '/levels/beamng_earth/art/shapes/beamngEarth/regional_poles',
   '/levels/beamng_earth/art/shapes/beamngEarth/city_lamps',
+  '/levels/beamng_earth/art/shapes/beamngEarth/jp_lamps',     -- Japan's road lighting post
+  '/levels/beamng_earth/art/shapes/beamngEarth/jp_props',     -- Japan's signal, the monorail viaduct
+  '/levels/beamng_earth/art/shapes/beamngEarth/jp_signs',     -- Japan's stop sign
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_furniture',
   '/levels/beamng_earth/art/shapes/beamngEarth/regional_signs',
   ECA .. 'trees/trees_oak', ECA .. 'trees/trees_beech', ECA .. 'trees/trees_aspen', ECA .. 'trees/trees_douglasfir',
@@ -1089,6 +1125,7 @@ local function staticSignal()
   return FS:fileExists(dae)
 end
 local leftSignalReady = nil
+local jpRailReady = {}           -- group -> true / false once its white piece was tried (jpguardrail.lua)
 local function staticLeftSignal()
   local left = require('beamngEarth/signalshape').ensureLeft()
   if not left then return false end
@@ -1292,6 +1329,13 @@ local function shapeOf(t, i)
     local ok, made = pcall(staticLeftSignal)
     leftSignalReady = ok and made or false
     if not leftSignalReady then log('W', 'beamngEarth.trees', 'left signal shape: ' .. tostring(made)) end
+  end
+  if jpRailReady[g] == nil and g:sub(1, 12) == 'guardrail_jp' then
+    local J = require('beamngEarth/jpguardrail')
+    local ok, path = pcall(J.ensure, J.STOCK[g])
+    jpRailReady[g] = (ok and path) and true or false
+    if jpRailReady[g] then M.CATALOG[g][1][1] = path
+    else log('W', 'beamngEarth.trees', 'white rail shape: ' .. tostring(path)) end
   end
   s, sc, meshH = M.pick(g, f[b + F_HEIGHT], f[b + F_RANK])
   if M.TREE_GROUPS[g] and M.isSapling(f[b + F_HEIGHT], meshH) then

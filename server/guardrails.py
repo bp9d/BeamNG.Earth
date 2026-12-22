@@ -37,8 +37,28 @@ import euguardrails
 ALL_GROUPS = GROUPS + euguardrails.GROUPS
 
 
+class JapanRows(list):
+    """A tile's rows in Japan (japan_rows): groups_for names its Italy rail groups guardrail_jp* (white)."""
+    japan = True
+
+
+# Japan's rails are painted white (the mod's jpguardrail.lua derives the stock pieces with a white material)
+JP_RENAMED = {g: g.replace("guardrail", "guardrail_jp", 1) for g in GROUPS[:6]}
+
+
+def japan_rows(rows, country):
+    """rows marked as Japan's (JapanRows) where country is JP and the japan/ provider is present; rows otherwise."""
+    if not rows or (country or "").upper() != "JP":
+        return rows
+    import japanmods
+    return JapanRows(rows) if japanmods.gsidem() is not None else rows
+
+
 def groups_for(rows):
-    return ALL_GROUPS if any(int(r[0])>=len(STOCK_GROUPS)for r in rows) else STOCK_GROUPS
+    out = ALL_GROUPS if any(int(r[0])>=len(STOCK_GROUPS)for r in rows) else STOCK_GROUPS
+    if getattr(rows, "japan", False):           # (the same indices, Japan's white rails' names)
+        out = tuple(JP_RENAMED.get(g, g) for g in out)
+    return out
 G_JERSEY, G_JERSEY_END, G_CABLE = 6, 7, 8
 KINDS = {"guard_rail": 0, "jersey_barrier": G_JERSEY, "cable_barrier": G_CABLE}    # mapped class -> its module group
 HEIGHTS = {G_JERSEY: 0.88, G_JERSEY_END: 0.88, G_CABLE: 1.0}                       # (the rest: MODULE_HEIGHT_M)
