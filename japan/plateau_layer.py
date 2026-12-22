@@ -24,9 +24,9 @@ cover.
 
 What PLATEAU knows of a building goes into the columns buildings.plan reads (PLATEAU_ATTRS_DESIGN.md): its usage as
 class / subtype (USAGE_CLASS), its structure and size as a roof_shape where no roof is measured (_roofs: plan() would
-predict ~40 % of Japan's houses flat, measured ~12 % of the wooden ones are), and from the Overture building it replaces (the one whose centre is inside its outline,
-_match) the name, the finer class and the mapped roof and materials, where PLATEAU has none. _usage, _structure and
-_year are kept as columns. Each rule has a switch (BNE_PLATEAU_USAGE, BNE_PLATEAU_INHERIT, BNE_PLATEAU_ROOFS = 0);
+predict ~40 % of Japan's houses flat, measured ~12 % of the wooden ones are), and from the Overture building it
+replaces (the one whose centre is inside its outline, _match) the name, the finer class and the mapped roof and
+materials, where PLATEAU has none. _usage, _structure and _year are kept as columns. Each rule has a switch (BNE_PLATEAU_USAGE, BNE_PLATEAU_INHERIT, BNE_PLATEAU_ROOFS = 0);
 rules_key() puts them in the cache key.
 """
 import functools
@@ -418,11 +418,12 @@ def _roll(key):
 
 def _roofs(feats, geojson, frame):
     """A roof_shape for feats' PLATEAU rows that have none (no LOD2 shape, no rise, no parts, nothing from Overture):
-    flat / hipped / gabled in ROOF_FLAT's shares for their structure and size, chosen by the building's id. Not for
-    sheds, halls, churches and shops (plan()'s own rules for them), nor where the structure is unknown."""
+    flat / hipped / gabled in ROOF_FLAT's shares for their structure and size, chosen by the building's id. Shops and
+    offices too: plan() predicts them all flat, but keeps a shopfront under a roof it is given (13 % of the wooden ones
+    are flat). Not for sheds, halls and churches (plan()'s own rules), nor where the structure is unknown."""
     import buildings            # (lazy, as in _inherit)
     own_rules = (buildings.SHED_CLASSES | buildings.INDUSTRIAL_CLASSES | buildings.BARN_CLASSES
-                 | set(buildings.CHURCH_CLASSES) | buildings.GREENHOUSE_CLASSES | buildings.SHOP_CLASSES | {"parking"})
+                 | set(buildings.CHURCH_CLASSES) | buildings.GREENHOUSE_CLASSES | {"parking"})
     with_parts = {str(f.get("properties", {}).get("id", "")) for f in geojson.get("features", ())
                   if f.get("properties", {}).get("parts")}
     shapes = feats.attrs["roof_shape"].tolist()

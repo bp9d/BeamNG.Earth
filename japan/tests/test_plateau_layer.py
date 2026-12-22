@@ -300,11 +300,17 @@ class RoofShapeTest(_MergeCase):
         self.assertEqual(shapes.count("flat") + shapes.count("hipped") + shapes.count("gabled"), 2000)
         self.assertEqual([str(s) for s in self.merge(gj, None).attrs["roof_shape"]], shapes)
 
+    def test_a_wooden_shop_has_a_pitched_roof_too(self):
+        gj = _gj(*[({"id": f"bldg_{i:04d}", "structure": 601, "usage": 402},
+                    _ring(20 * (i % 50), 20 * (i // 50), 10, 10)) for i in range(1000)])
+        out = self.merge(gj, None)
+        self.assertEqual({str(c) for c in out.attrs["class"]}, {"retail"})
+        self.assertAlmostEqual([str(s) for s in out.attrs["roof_shape"]].count("flat") / 1000, 0.12, delta=0.04)
+
     def test_left_alone(self):
         wood = {"structure": 601, "usage": 411}
         cases = {"lod2": ({**wood, "roof_shape": "skillion"}, (10, 10)), "rise": ({**wood, "roof_height": 2.0}, (10, 10)),
                  "parts": ({**wood, "parts": [{"c": _ring(0, 0, 5, 5), "h": 3.0}]}, (10, 10)),
-                 "shop": ({"structure": 601, "usage": 402}, (10, 10)),
                  "works": ({"structure": 604, "usage": 441}, (10, 10)), "small": (wood, (6, 6)),
                  "large": (wood, (25, 25)), "long": (wood, (110, 5)), "unknown": ({"usage": 411}, (10, 10))}
         out = self.merge(_gj(*[({"id": k, **p}, _ring(150 * i, 0, *size))
