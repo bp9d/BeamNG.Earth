@@ -75,6 +75,7 @@ import logging  # noqa: E402
 import math  # noqa: E402
 import re  # noqa: E402
 import secrets  # noqa: E402
+import signal  # noqa: E402
 import sys  # noqa: E402
 import shutil  # noqa: E402
 import collections  # noqa: E402
@@ -14965,6 +14966,65 @@ def start_cores(args):
             args.cpu_split = cpupin.Split(None, None, None, e)
 
 
+_SIGINT_COUNT = 0
+
+
+def _on_sigint(signum, frame):
+    """Ctrl-C: the first asks for the usual stop (asyncio.run's KeyboardInterrupt, main's handler below); a second,
+    while that stop hangs, leaves at once: atexit ignores further Ctrl-C presses.
+
+    A stopped server left python.exe behind (2026-11-22): concurrent.futures' atexit joins every worker process,
+    while each worker waits for its parent to go (blockworker._watch_parent), so the two waited for good and the
+    console looked dead."""
+    global _SIGINT_COUNT
+    _SIGINT_COUNT += 1
+    if _SIGINT_COUNT > 1:
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        finally:
+            os._exit(130)
+    signal.default_int_handler(signum, frame)
+
+
+def _exit_interrupted(log=None, code=0, wait_s=8.0):
+    """Leave after Ctrl-C (main's KeyboardInterrupt): the worker processes stopped first, then the exit handlers that
+    do not wait on them, then os._exit. concurrent.futures' own joins are unregistered (the reason the old stop hung;
+    the workers are stopped here already), and the handlers run on a thread we wait wait_s for at most, so one that
+    hangs cannot keep the console."""
+    import atexit
+    import concurrent.futures.process
+    import concurrent.futures.thread
+    if log is not None:
+        log.warning("interrupted: stopping the worker processes")
+    try:
+        srvrestartmod.stop_children(log)        # (terminated, then killed: none keeps the port for the next server)
+    except Exception:
+        pass
+    for stop in (getattr(concurrent.futures.process, "_python_exit", None),
+                 getattr(concurrent.futures.thread, "_python_exit", None)):
+        try:
+            atexit.unregister(stop)
+        except Exception:
+            pass
+
+    def handlers():
+        try:
+            atexit._run_exitfuncs()             # (add-ons' programs, the shared memory tables, the download counters)
+        except Exception:
+            pass
+    t = threading.Thread(target=handlers, name="interrupted-exit", daemon=True)
+    t.start()
+    t.join(wait_s)
+    try:
+        logging.shutdown()
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    os._exit(code)
+
+
 def main():
     # (the GPU kernels' Vulkan instance without gamescope's WSI layer: the server draws nothing, and in a Steam Deck's
     # Game Mode the layer failed an assert in vkCreateInstance and aborted the whole server, the game with it (Mesa
@@ -14974,6 +15034,10 @@ def main():
     # (one GPU device in the server, this process's: the block, far-tile and road processes started from here inherit
     # BNGE_GPU_OWNER and keep their CPU paths; this process encodes their photos' packed copies, _base_pack)
     fast.gpu_owner()
+    try:            # (a second Ctrl-C leaves even while a stop's exit handlers hang: _on_sigint)
+        signal.signal(signal.SIGINT, _on_sigint)
+    except (ValueError, OSError):       # (not this thread's to set: a test's own main)
+        pass
     # (this run's id, inherited by its worker processes: roadz keeps one lidar decision per map cell and run in it)
     os.environ.setdefault("BNGE_ROADZ_SESSION", f"{os.getpid()}.{int(time.time())}")
     home = os.path.expanduser("~")
@@ -15195,7 +15259,7 @@ def run(ap, args):
     try:
         asyncio.run(main_async(args, restart))
     except KeyboardInterrupt:
-        pass
+        _exit_interrupted(log)
     except Exception:
         if not restart:
             raise
