@@ -21,6 +21,12 @@ key: a mapcells.CellKey; existing_feats: the Overture buildings Features (or Non
 cell's geodesy.EnuFrame. Returns existing_feats unchanged outside Japan / where no PLATEAU file
 exists, else a new localized Features of PLATEAU's footprints plus the Overture ones they do not
 cover.
+
+What PLATEAU knows of a building goes into the columns buildings.plan reads (PLATEAU_ATTRS_DESIGN.md): its usage as
+class / subtype (USAGE_CLASS), and from the Overture building it replaces (the one whose centre is inside its outline,
+_match) the name, the finer class and the mapped roof and materials, where PLATEAU has none. _usage, _structure and
+_year are kept as columns. Each rule has a switch (BNE_PLATEAU_USAGE, BNE_PLATEAU_INHERIT = 0); rules_key() puts them
+in the cache key.
 """
 import functools
 import gzip
@@ -73,6 +79,53 @@ PROVENANCE = {
 # needs every id of its second argument to sort after the first's.
 _ID_PREFIX = "~"
 _COVER_CELL_M = 50.0        # m: the grid cell of the Overture-centre-in-PLATEAU-footprint test
+
+USAGE_ON = os.environ.get("BNE_PLATEAU_USAGE", "1") != "0"      # usage -> class / subtype (_usage_class)
+INHERIT_ON = os.environ.get("BNE_PLATEAU_INHERIT", "1") != "0"  # what the replaced Overture building says (_inherit)
+RULES = 1       # bump when a table, a share or the matching changes: cached tiles rebuild
+
+
+def rules_key():
+    """The entry in mapdata.versions(): the rules' version, and the switches that are off."""
+    return f"{RULES}" + "".join(c for c, on in (("u", USAGE_ON), ("i", INHERIT_ON)) if not on)
+
+
+# PLATEAU's bldg:usage -> (class, subtype) in Overture's words. 453 (defence), 454 (other) and unknown: none.
+USAGE_CLASS = {
+    401: ("office", "commercial"),
+    402: ("retail", "commercial"),
+    403: ("hotel", "commercial"),
+    404: ("commercial", "commercial"),
+    411: ("house", "residential"),
+    412: ("apartments", "residential"),
+    413: ("retail", "commercial"),              # (a house with a shop)
+    414: ("apartments", "residential"),
+    415: ("house", "residential"),
+    421: ("government", "civic"),
+    422: ("", "civic"),                         # (schools, hospitals, temples alike: no class)
+    431: ("warehouse", "industrial"),
+    441: ("industrial", "industrial"),
+    451: ("farm_auxiliary", "agricultural"),
+    452: ("industrial", "industrial"),
+}
+_LIGHT = (601, 605)         # uro:buildingStructureType: wood, light steel
+# ... of these: apartments of them are drawn as homes however large, and a house with a shop as a house (a shop class
+# would make its pitched roof flat)
+USAGE_CLASS_LIGHT = {412: ("residential", "residential"), 413: ("house", "residential")}
+# Overture classes that say no more than PLATEAU's usage does: any other replaces it
+GENERIC_CLASSES = {"yes", "residential", "house", "detached", "apartments", "commercial", "retail", "office",
+                   "industrial", "public", "civic"}
+_AREA_RATIO = (0.4, 2.5)    # Overture's area over PLATEAU's: the same building
+_SHED_RATIO = (0.6, 1.6)    # ... and nearer for a shed's or a greenhouse's class (a house would be drawn as one)
+
+
+def _usage_class(usage, structure):
+    """(class, subtype) of a PLATEAU usage and structure code (None / NaN: unknown); ("", "") when they say none."""
+    if usage is None or not np.isfinite(usage):
+        return "", ""
+    if structure is not None and structure in _LIGHT and usage in USAGE_CLASS_LIGHT:
+        return USAGE_CLASS_LIGHT[usage]
+    return USAGE_CLASS.get(int(usage), ("", ""))
 
 
 def _path(key):
@@ -164,8 +217,13 @@ def _features_from_geojson(geojson, layer):
         return None
     out = mapgeom.build(layer, np.array([_ID_PREFIX + i for i in ids]), geoms)
     n = len(ids)
-    out.attrs["subtype"] = mapgeom.text_column(["building"] * n)
-    out.attrs["class"] = mapgeom.text_column([str(p.get("class") or "") for p in props])
+    cls, sub = [str(p.get("class") or "") for p in props], ["building"] * n
+    if USAGE_ON:
+        used = [_usage_class(p.get("usage"), p.get("structure")) for p in props]
+        cls = [c or u[0] for c, u in zip(cls, used)]
+        sub = [u[1] for u in used]
+    out.attrs["subtype"] = mapgeom.text_column(sub)
+    out.attrs["class"] = mapgeom.text_column(cls)
     out.attrs["name"] = mapgeom.text_column([""] * n)
     out.attrs["src_dataset"] = mapgeom.text_column(["PLATEAU"] * n)
     out.attrs["src_record"] = mapgeom.text_column([str(p.get("id") or "") for p in props])
@@ -187,6 +245,9 @@ def _features_from_geojson(geojson, layer):
         out.attrs[name] = _floats(name)
     for name in _FLAG:
         out.attrs[name] = np.zeros(n, bool)
+    if USAGE_ON or INHERIT_ON:              # (all off: the columns as before)
+        for name in ("usage", "structure", "year"):
+            out.attrs["_" + name] = _floats(name)
     return out
 
 
@@ -229,6 +290,109 @@ def _covered(centres, boxes, cell=_COVER_CELL_M):
     return covered
 
 
+def _outer_rings(f, xy, i):
+    """Feature i's outer rings (one per part) as lists of [e, n], from xy (f.xy_in(frame).tolist())."""
+    out = []
+    for p in range(f.part_off[i], f.part_off[i + 1]):
+        r = f.ring_off[p]
+        if f.ring_off[p + 1] > r and f.coord_off[r + 1] - f.coord_off[r] >= 4:
+            out.append(xy[f.coord_off[r]:f.coord_off[r + 1]])
+    return out
+
+
+def _area(rings):
+    """m2 inside closed rings."""
+    return sum(abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(r, r[1:]))) / 2.0 for r in rings)
+
+
+def _inside(x, y, ring):
+    """Whether (x, y) is inside a closed ring (even-odd crossings)."""
+    inside = False
+    for (x0, y0), (x1, y1) in zip(ring, ring[1:]):
+        if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+            inside = not inside
+    return inside
+
+
+def _match(existing, feats, frame, cell=_COVER_CELL_M):
+    """Per PLATEAU row of feats the row of the Overture building it is, -1 for none: that one's centre is inside its
+    outline (not its box: the shed in an L-shaped house's corner is not the house), the areas are alike (_AREA_RATIO),
+    and of several the one nearest in area."""
+    out = np.full(len(feats), -1, np.int64)
+    cx, cy = existing.outer_centres(frame)
+    ok = np.flatnonzero(np.isfinite(cx) & np.isfinite(cy))
+    cx, cy = cx.tolist(), cy.tolist()
+    grid = {}
+    for i in ok.tolist():
+        grid.setdefault((int(cx[i] // cell), int(cy[i] // cell)), []).append(i)
+    xy, o_xy = feats.xy_in(frame).tolist(), existing.xy_in(frame).tolist()
+    o_area = {}
+    for j, (x0, y0, x1, y1) in enumerate(feats.boxes(frame).tolist()):
+        if not np.isfinite([x0, y0, x1, y1]).all():
+            continue
+        near = [i for ix in range(int(x0 // cell), int(x1 // cell) + 1)
+                for iy in range(int(y0 // cell), int(y1 // cell) + 1)
+                for i in grid.get((ix, iy), ()) if x0 <= cx[i] <= x1 and y0 <= cy[i] <= y1]
+        if not near:
+            continue
+        rings = _outer_rings(feats, xy, j)
+        area = _area(rings)
+        best = None
+        for i in near:
+            if i not in o_area:
+                o_area[i] = _area(_outer_rings(existing, o_xy, i))
+            if not _AREA_RATIO[0] * area <= o_area[i] <= _AREA_RATIO[1] * area or area <= 0:
+                continue
+            off = abs(o_area[i] - area)
+            if (best is None or off < best) and any(_inside(cx[i], cy[i], r) for r in rings):
+                best, out[j] = off, i
+    return out
+
+
+def _inherit(feats, existing, match, frame):
+    """Give feats' PLATEAU rows what their Overture buildings (match: _match) say and PLATEAU does not."""
+    import buildings            # (lazy: the class sets of plan(); the server has it loaded, the converter's users not)
+    sheds = buildings.SHED_CLASSES | buildings.GREENHOUSE_CLASSES
+    rows = np.flatnonzero(match >= 0).tolist()
+    if not rows:
+        return
+    xy, o_xy = feats.xy_in(frame).tolist(), existing.xy_in(frame).tolist()
+    names = ("name", "class", "subtype", "roof_shape", "roof_orientation", "roof_material", "roof_color",
+             "facade_material", "facade_color")
+    new = {k: feats.attrs[k].tolist() for k in names}       # (rebuilt after: the columns are fixed-width)
+
+    def theirs(k, i):
+        return str(existing.attrs[k][i]) if k in existing.attrs else ""
+
+    def number(k, i):
+        return existing.attrs[k][i] if k in existing.attrs else np.nan
+
+    usage, structure = feats.attrs["_usage"], feats.attrs["_structure"]
+    for j in rows:
+        i = int(match[j])
+        if theirs("name", i):
+            new["name"][j] = theirs("name", i)
+        cls, sub = theirs("class", i), theirs("subtype", i)
+        if cls in sheds:
+            ratio = _area(_outer_rings(existing, o_xy, i)) / _area(_outer_rings(feats, xy, j))
+            if not _SHED_RATIO[0] <= ratio <= _SHED_RATIO[1]:
+                cls = sub = ""
+        fine = bool(cls) and cls not in GENERIC_CLASSES
+        # (else PLATEAU's usage, when it says a class or a subtype; else Overture's)
+        known = USAGE_ON and _usage_class(usage[j], structure[j]) != ("", "")
+        if fine or (not known and not new["class"][j] and (cls or sub)):
+            new["class"][j], new["subtype"][j] = cls, sub
+        if not new["roof_shape"][j] and theirs("roof_shape", i):
+            new["roof_shape"][j] = theirs("roof_shape", i)
+            new["roof_orientation"][j] = theirs("roof_orientation", i)
+            feats.attrs["roof_height"][j] = number("roof_height", i)
+            feats.attrs["roof_direction"][j] = number("roof_direction", i)
+        for k in ("roof_material", "roof_color", "facade_material", "facade_color"):
+            new[k][j] = new[k][j] or theirs(k, i)
+    for k, v in new.items():
+        feats.attrs[k] = mapgeom.text_column(v)
+
+
 _logged = False
 
 
@@ -250,6 +414,8 @@ def load_and_merge_plateau_buildings(key, existing_feats, frame):
             p_boxes = feats.boxes(frame)
             o_cx, o_cy = existing_feats.outer_centres(frame)
             covered = _covered(np.stack([o_cx, o_cy], 1), p_boxes)
+            if INHERIT_ON:
+                _inherit(feats, existing_feats, _match(existing_feats, feats, frame), frame)
             kept = _select(existing_feats, ~covered)
             if kept is not None and len(kept):
                 feats = mapgeom.concat(kept, feats)

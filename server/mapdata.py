@@ -1121,7 +1121,7 @@ class MapData:
             v["levelways"] = levelways.VERSION
         pl = japanmods.plateau_layer()
         if pl is not None:                      # (PLATEAU's buildings, the japan/ folder: keyed only while present)
-            v["plateau"] = pl.VERSION
+            v["plateau"] = [pl.VERSION, pl.rules_key()] if hasattr(pl, "rules_key") else pl.VERSION
         jt = japanmods.plateau_tran()
         if jt is not None:                      # (PLATEAU's road areas: the lane counts they gave)
             v["plateau_tran"] = [jt.VERSION_KEY, jt.VERSION]

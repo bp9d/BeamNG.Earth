@@ -2,10 +2,14 @@
 Overture buildings attribute schema, leaves non-PLATEAU cells unchanged, and merges PLATEAU with the
 Overture buildings it does not cover (so PLATEAU's holes, e.g. around Hakata station, keep Overture's)."""
 import glob
+import gzip
+import json
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -92,6 +96,192 @@ class PlateauLayerTest(unittest.TestCase):
 
 def _test_cell():
     return _first_cell()
+
+
+LAT, LON = 33.886, 130.880          # Kokura
+_DLAT = 1.0 / 110540.0              # degrees per metre
+_DLON = 1.0 / (111320.0 * np.cos(np.radians(LAT)))
+_FRAME = geodesy.EnuFrame(LAT, LON, 0.0)
+_KEY = mapcells.cell_of(LAT, LON, 14)
+
+
+def _ring(e, n, w, d):
+    """A closed [lon, lat] ring of a w x d m rectangle, its south-west corner e, n metres from Kokura."""
+    return [[LON + x * _DLON, LAT + y * _DLAT] for x, y in ((e, n), (e + w, n), (e + w, n + d), (e, n + d), (e, n))]
+
+
+def _gj(*buildings):
+    """A PLATEAU GeoJSON of (properties, ring)."""
+    return {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": p, "geometry": {"type": "Polygon", "coordinates": [r]}}
+        for p, r in buildings]}
+
+
+def _overture(*buildings):
+    """Overture-like Features of (ring, {column: value}), ids in the given order."""
+    f = mapgeom.build("buildings", np.array([f"o{i:05d}" for i in range(len(buildings))]),
+                      [(mapgeom.POLYGON, [[np.asarray(r, np.float64)]]) for r, _ in buildings])
+    for k in ("name", "class", "subtype", "roof_shape", "roof_orientation", "roof_material", "roof_color",
+              "facade_material", "facade_color"):
+        f.attrs[k] = mapgeom.text_column([a.get(k, "") for _, a in buildings])
+    for k in ("roof_height", "roof_direction", "height"):
+        f.attrs[k] = np.array([a.get(k, np.nan) for _, a in buildings], np.float32)
+    return f.localize(_FRAME)
+
+
+class _MergeCase(unittest.TestCase):
+    """load_and_merge_plateau_buildings over a PLATEAU file of its own."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.dir = d.name
+        self.switch(_DATA_DIR=d.name)
+
+    def switch(self, **values):
+        for name, value in values.items():
+            p = mock.patch.object(plateau_layer, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def merge(self, gj, existing):
+        path = plateau_layer._path(_KEY)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with gzip.open(path, "wt", encoding="utf-8") as fh:
+            json.dump(gj, fh)
+        plateau_layer._read.cache_clear()
+        out = plateau_layer.load_and_merge_plateau_buildings(_KEY, existing, _FRAME)
+        self.assertEqual(list(out.ids), sorted(out.ids))
+        return out
+
+    def row(self, out, bid):
+        i = [str(x) for x in out.ids].index(plateau_layer._ID_PREFIX + bid)
+        return {k: (v[i].item() if hasattr(v[i], "item") else v[i]) for k, v in out.attrs.items()}
+
+
+class UsageTest(unittest.TestCase):
+    def test_every_row_of_the_table(self):
+        want = {(401, 603): ("office", "commercial"), (402, 601): ("retail", "commercial"),
+                (403, None): ("hotel", "commercial"), (404, None): ("commercial", "commercial"),
+                (411, 601): ("house", "residential"), (412, 601): ("residential", "residential"),
+                (412, 605): ("residential", "residential"), (412, 603): ("apartments", "residential"),
+                (412, None): ("apartments", "residential"), (413, 601): ("house", "residential"),
+                (413, 605): ("house", "residential"), (413, 604): ("retail", "commercial"),
+                (414, 601): ("apartments", "residential"), (415, None): ("house", "residential"),
+                (421, None): ("government", "civic"), (422, None): ("", "civic"),
+                (431, None): ("warehouse", "industrial"), (441, None): ("industrial", "industrial"),
+                (451, None): ("farm_auxiliary", "agricultural"), (452, None): ("industrial", "industrial"),
+                (453, 603): ("", ""), (454, 603): ("", ""), (None, 601): ("", "")}
+        for (usage, structure), got in want.items():
+            self.assertEqual(plateau_layer._usage_class(usage, structure), got, (usage, structure))
+        self.assertEqual(plateau_layer._usage_class(np.float32(412), np.float32(601)), ("residential", "residential"))
+        self.assertEqual(plateau_layer._usage_class(np.float32("nan"), np.float32("nan")), ("", ""))
+
+
+class InheritTest(_MergeCase):
+    def test_name_and_fine_class_from_inside_the_outline(self):
+        out = self.merge(_gj(({"id": "a", "usage": 431}, _ring(0, 0, 20, 10))),
+                         _overture((_ring(1, 0, 19, 10), {"class": "train_station", "subtype": "transportation",
+                                                          "name": "a station with a long name"})))
+        r = self.row(out, "a")
+        self.assertEqual((r["class"], r["subtype"], r["name"]),
+                         ("train_station", "transportation", "a station with a long name"))
+        self.assertEqual(len(out), 1)
+        self.assertEqual((r["_usage"], np.isnan(r["_structure"]), np.isnan(r["_year"])), (431.0, True, True))
+
+    def test_not_from_the_box_outside_the_outline_nor_another_size(self):
+        # an L: 30 x 30 m less its north-east 20 x 20; the other building stands in that corner, inside the box
+        x = lambda e, n: [LON + e * _DLON, LAT + n * _DLAT]
+        ell = [x(e, n) for e, n in ((0, 0), (30, 0), (30, 10), (10, 10), (10, 30), (0, 30), (0, 0))]
+        other = {"class": "school", "name": "n"}
+        out = self.merge(_gj(({"id": "l", "usage": 411}, ell), ({"id": "s", "usage": 411}, _ring(100, 0, 10, 10))),
+                         _overture((_ring(12, 12, 17, 17), other),          # 289 m2 of the L's 500: in the corner
+                                   (_ring(104, 4, 3, 3), other),            # 9 of 100 m2
+                                   (_ring(96, -4, 18, 18), other)))         # 324 of 100 m2
+        for bid in ("l", "s"):
+            self.assertEqual((self.row(out, bid)["class"], self.row(out, bid)["name"]), ("house", ""), bid)
+
+    def test_the_nearest_in_area_of_several(self):
+        out = self.merge(_gj(({"id": "a"}, _ring(0, 0, 20, 20))),
+                         _overture((_ring(4, 4, 14, 14), {"name": "small"}), (_ring(0, 0, 19, 20), {"name": "near"})))
+        self.assertEqual(self.row(out, "a")["name"], "near")
+
+    def test_class_priority(self):
+        ring = [_ring(30 * i, 0, 10, 10) for i in range(5)]
+        out = self.merge(_gj(({"id": "a", "usage": 431}, ring[0]), ({"id": "b", "usage": 402}, ring[1]),
+                             ({"id": "c"}, ring[2]), ({"id": "d", "usage": 454}, ring[3]), ({"id": "e"}, ring[4])),
+                         _overture((ring[0], {"class": "train_station"}),
+                                   (ring[1], {"class": "house", "subtype": "residential"}),
+                                   (ring[2], {"class": "house", "subtype": "residential"}),
+                                   (ring[3], {"subtype": "education"}), (ring[4], {})))
+        got = {b: (self.row(out, b)["class"], self.row(out, b)["subtype"]) for b in "abcde"}
+        self.assertEqual(got, {"a": ("train_station", ""), "b": ("retail", "commercial"),
+                               "c": ("house", "residential"), "d": ("", "education"), "e": ("", "")})
+
+    def test_a_sheds_class_only_from_a_building_of_nearly_the_size(self):
+        ring = [_ring(30 * i, 0, 10, 10) for i in range(3)]
+        out = self.merge(_gj(*[({"id": b, "usage": 411}, r) for b, r in zip("abc", ring)]),
+                         _overture((_ring(0, 0, 10, 8), {"class": "garage"}),        # 0.8
+                                   (_ring(30, 0, 10, 5), {"class": "garage", "name": "n"}),     # 0.5
+                                   (_ring(60, 0, 14, 14), {"class": "greenhouse"})))  # 1.96
+        self.assertEqual([self.row(out, b)["class"] for b in "abc"], ["garage", "house", "house"])
+        self.assertEqual(self.row(out, "b")["name"], "n")
+
+    def test_roof_and_materials_only_where_plateau_has_none(self):
+        ring = [_ring(30 * i, 0, 10, 10) for i in range(2)]
+        theirs = {"roof_shape": "hipped", "roof_height": 3.0, "roof_direction": 90.0, "roof_orientation": "across",
+                  "roof_material": "roof_tiles", "roof_color": "#aa0000", "facade_material": "brick",
+                  "facade_color": "#bb0000"}
+        out = self.merge(_gj(({"id": "a"}, ring[0]),
+                             ({"id": "b", "roof_shape": "gabled", "roof_height": 2.0, "roof_color": "#112233",
+                               "facade_color": "#445566"}, ring[1])),
+                         _overture((ring[0], theirs), (ring[1], theirs)))
+        a, b = self.row(out, "a"), self.row(out, "b")
+        self.assertEqual({k: a[k] for k in theirs}, theirs)
+        self.assertEqual((b["roof_shape"], b["roof_height"], b["roof_orientation"], b["roof_color"],
+                          b["facade_color"], b["facade_material"], b["roof_material"]),
+                         ("gabled", 2.0, "", "#112233", "#445566", "brick", "roof_tiles"))
+        self.assertTrue(np.isnan(b["roof_direction"]))
+
+
+# every column a PLATEAU building had before the attribute rules, for a building with no roof, colour or floors
+_OLD_TEXT = {"subtype": "building", "class": "", "name": "", "src_dataset": "PLATEAU", "src_record": "a",
+             "roof_shape": "", "roof_orientation": "", "roof_material": "", "roof_color": "", "facade_material": "",
+             "facade_color": "", "height_src": "PLATEAU"}
+
+
+class SwitchTest(_MergeCase):
+    def _merged(self):
+        ring = _ring(0, 0, 10, 10)
+        return self.merge(_gj(({"id": "a", "height": 7.0, "usage": 411, "structure": 601, "year": 1990}, ring)),
+                          _overture((ring, {"class": "school", "name": "n", "roof_shape": "flat"})))
+
+    def test_all_off_as_before(self):
+        self.switch(USAGE_ON=False, INHERIT_ON=False)
+        out = self._merged()
+        self.assertEqual(set(out.attrs), set(plateau_layer._TEXT) | set(plateau_layer._FLOAT)
+                         | set(plateau_layer._FLAG))
+        r = self.row(out, "a")
+        self.assertEqual({k: r[k] for k in _OLD_TEXT}, _OLD_TEXT)
+        self.assertEqual(r["height"], 7.0)
+        self.assertTrue(all(np.isnan(r[k]) for k in plateau_layer._FLOAT if k != "height"))
+        self.assertFalse(any(r[k] for k in plateau_layer._FLAG))
+
+    def test_one_at_a_time(self):
+        self.switch(USAGE_ON=False, INHERIT_ON=True)
+        r = self.row(self._merged(), "a")
+        self.assertEqual((r["class"], r["name"]), ("school", "n"))
+        self.switch(USAGE_ON=True, INHERIT_ON=False)
+        r = self.row(self._merged(), "a")
+        self.assertEqual((r["class"], r["subtype"], r["name"], r["roof_shape"]), ("house", "residential", "", ""))
+
+    def test_rules_key_follows_the_switches(self):
+        keys = set()
+        for u in (True, False):
+            for i in (True, False):
+                self.switch(USAGE_ON=u, INHERIT_ON=i)
+                keys.add(plateau_layer.rules_key())
+        self.assertEqual(len(keys), 4)
 
 
 if __name__ == "__main__":
