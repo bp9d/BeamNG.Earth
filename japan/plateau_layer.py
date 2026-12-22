@@ -131,6 +131,10 @@ ROOF_FLAT = {
     602: (0.57, 0.80), 603: (0.57, 0.80), 606: (0.57, 0.80),        # steel-reinforced / reinforced concrete, masonry
     610: (0.40, 0.80),                                              # "not wood" (light steel houses and RC)
 }
+# ... at least these where the building is taller: (floors, share, wood and light steel too). Measured on Fukuoka's and
+# Kitakyushu's LOD2 roofs (2,000 not of wood): 88 % flat at 3 floors, 94-96 % from 4 (Kanazawa's snow country: 60 %)
+ROOF_FLAT_TALL = ((4, 0.95, True), (3, 0.88, False))
+_FLOOR_M = 3.3              # m a floor, where only the height is known
 ROOF_HIPPED = 0.25
 ROOF_LARGE_M2 = 260.0
 _ROOF_M2 = (40.0, 600.0)    # smaller: plan()'s sheds; larger: left flat, so ground_pieces still splits a long one ...
@@ -429,6 +433,8 @@ def _roofs(feats, geojson, frame):
     shapes = feats.attrs["roof_shape"].tolist()
     cls, ids = feats.attrs["class"].tolist(), feats.attrs["src_record"].tolist()
     structure, rise = feats.attrs["_structure"].tolist(), feats.attrs["roof_height"].tolist()
+    floors = feats.attrs["num_floors"]
+    floors = np.where(np.isfinite(floors), floors, np.round(feats.attrs["height"] / _FLOOR_M)).tolist()     # (or NaN)
     boxes = feats.boxes(frame).tolist()
     xy = feats.xy_in(frame).tolist()
     for j, shape in enumerate(shapes):
@@ -441,7 +447,11 @@ def _roofs(feats, geojson, frame):
         area = _area(_outer_rings(feats, xy, j))
         if not _ROOF_M2[0] <= area <= _ROOF_M2[1]:
             continue
-        if _roll(f"{ids[j]}|roof") < flat[area >= ROOF_LARGE_M2]:
+        share = flat[area >= ROOF_LARGE_M2]
+        for least, tall, light in ROOF_FLAT_TALL:
+            if floors[j] >= least and (light or structure[j] not in _LIGHT):
+                share = max(share, tall)
+        if _roll(f"{ids[j]}|roof") < share:
             shapes[j] = "flat"
         else:
             shapes[j] = "hipped" if _roll(f"{ids[j]}|hip") < ROOF_HIPPED else "gabled"

@@ -307,6 +307,15 @@ class RoofShapeTest(_MergeCase):
         self.assertEqual({str(c) for c in out.attrs["class"]}, {"retail"})
         self.assertAlmostEqual([str(s) for s in out.attrs["roof_shape"]].count("flat") / 1000, 0.12, delta=0.04)
 
+    def test_taller_buildings_are_mostly_flat(self):
+        for props, want in (({"structure": 603, "num_floors": 8}, 0.95), ({"structure": 603, "height": 26.0}, 0.95),
+                            ({"structure": 603, "num_floors": 3}, 0.88), ({"structure": 603, "num_floors": 2}, 0.57),
+                            ({"structure": 601, "num_floors": 3}, 0.12)):
+            gj = _gj(*[({"id": f"bldg_{i:04d}", **props}, _ring(20 * (i % 50), 20 * (i // 50), 10, 10))
+                       for i in range(1000)])
+            shapes = [str(s) for s in self.merge(gj, None).attrs["roof_shape"]]
+            self.assertAlmostEqual(shapes.count("flat") / 1000, want, delta=0.05, msg=str(props))
+
     def test_left_alone(self):
         wood = {"structure": 601, "usage": 411}
         cases = {"lod2": ({**wood, "roof_shape": "skillion"}, (10, 10)), "rise": ({**wood, "roof_height": 2.0}, (10, 10)),

@@ -26,6 +26,7 @@ cov = np.array([v / T / T for v in tile_area.values()])
 print("cover per 256 m tile: median %.2f, p10 %.2f, p90 %.2f; dense(>%.2f) %.0f %%, town(<%.2f) %.0f %%" % (
     np.median(cov), np.percentile(cov, 10), np.percentile(cov, 90), B.BRICK_WALK_COVERAGE,
     100 * (cov > B.BRICK_WALK_COVERAGE).mean(), B.TOWN_COVERAGE, 100 * (cov < B.TOWN_COVERAGE).mean()))
+print("class:", collections.Counter(str(a["class"][i]) for i, *_ in rows).most_common(16))
 def run(cls_for):
     out = collections.Counter(); n = 0
     for i, r, ar, t in rows:
@@ -33,14 +34,14 @@ def run(cls_for):
         c = tile_area[t] / T / T
         at = {k: (a[k][i] if k in a else None) for k in ("class", "subtype", "height", "num_floors", "min_height", "roof_shape", "roof_height", "name", "facade_material", "facade_color", "roof_material", "roof_color", "roof_orientation", "roof_direction", "height_src")}
         at["seed_id"] = str(f.ids[i])
-        if str(at.get("roof_shape") or ""): continue
         if cls_for: at["class"], at["subtype"] = cls_for
         sp = B.plan(r, at, neighbours=0, lat=lat, lon=lon, town=c < B.TOWN_COVERAGE, dense=c > B.BRICK_WALK_COVERAGE, cover=c)
         n += 1; out["roof " + str(sp.roof)] += 1
+        out["industrial"] += str(sp.cls) in B.INDUSTRIAL_CLASSES
         out["wall " + str(sp.facade).split("|")[0]] += 1
         out["porch" if sp.porch else "no porch"] += 1; out["shop" if sp.shop else "no shop"] += 1
         out["floors %d" % min(sp.floors, 4)] += 1
     print("  n", n, {k: "%.0f%%" % (100 * v / n) for k, v in sorted(out.items())})
-print("now (class ''):"); run(None)
+print("as it is now:"); run(None)
 print("class house / residential:"); run(("house", "residential"))
 print("class retail / commercial:"); run(("retail", "commercial"))
