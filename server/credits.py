@@ -73,6 +73,7 @@ ELEVATION = {
     "lidarbc": "Contains information licensed under the Open Government Licence - British Columbia (LidarBC)",
     "hrdem": "Contains information licensed under the Open Government Licence - Canada "
              "(Natural Resources Canada, HRDEM - CanElevation Series)",
+    "gsi": "Geospatial Information Authority of Japan (GSI)",
     "hkdtm": "2020 LiDAR terrain model of the Civil Engineering and Development Department, (c) Government of the Hong "
              "Kong SAR, from DATA.GOV.HK and the CSDI Portal, data changed",
     polardem.SOURCE: "Produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH "
@@ -101,7 +102,7 @@ SHORT = {
     f"dem:{demmod.MAPTERHORN['name']}": "Mapterhorn", f"dem:{demmod.AWS['name']}": "AWS Terrain Tiles / Mapzen",
     f"dem:{polardem.SOURCE}": "Copernicus DEM (DLR, Airbus)",
     "dem:hrdem": "NRCan HRDEM (OGL-Canada)", "dem:lidarbc": "LidarBC (OGL-BC)",
-    "dem:hkdtm": "HK Gov CEDD LiDAR (DATA.GOV.HK, CSDI)",
+    "dem:hkdtm": "HK Gov CEDD LiDAR (DATA.GOV.HK, CSDI)", "dem:gsi": "GSI Japan",
     WEATHER_ID: "Open-Meteo",
     IMS_ID: "NOAA IMS",
 }
@@ -252,6 +253,8 @@ def tile_sources(frame, bbox, dem, zoom, used):
                 ids.add("dem:lidarbc")
             if k in getattr(dem, "hkdtm_served", ()):
                 ids.add("dem:hkdtm")
+            if k in getattr(dem, "gsi_served", ()):
+                ids.add("dem:gsi")
     if callable(getattr(dem, "polar", None)) and polar_covered(frame, bbox, dem.polar()):
         ids.add(f"dem:{polardem.SOURCE}")
     return frozenset(ids)

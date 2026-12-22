@@ -60,6 +60,7 @@ import dnp
 import hkdtm as hkdtmmod
 import hklidar
 import hrdem as hrdemmod
+import japanmods
 import lidarbc as lidarbcmod
 import mtrelease
 from mtrelease import COVERAGE_URL, MT_RELEASE, mapterhorn_cache_prefix, pinned_release, release_dir
@@ -755,6 +756,10 @@ class Dem:
         self.hkdtm = (hkdtmmod.HkDtm(hklidar.at(os.path.dirname(cache_dir), self.fetcher)) if hkdtmmod.ON
                       else None)
         self.hkdtm_served = set()       # tile keys with Hong Kong's LiDAR heights in them
+        # GSI Japan's elevation (the japan/ folder's gsidem.py, japanmods; BNE_GSI=0 or no folder: None)
+        g = japanmods.gsidem()
+        self.gsidem = g.GsiDem(os.path.join(cache_dir, "gsidem"), self.fetcher) if g is not None else None
+        self.gsi_served = set()         # tile keys with GSI Japan's heights in them (the data credits)
         self._mem_raw = OrderedDict()   # (src name, z, x, y) -> bytes not written to disk (MEM_RAW_BYTES)
         self._mem_raw_bytes = 0
         self._mem_miss = OrderedDict()  # (src name, z, x, y) -> 404s not written to disk (MEM_MISSES)
@@ -920,6 +925,34 @@ class Dem:
             self._count("hkdtm:tile")
             with self._lock:
                 self.hkdtm_served.add(key)
+        return out
+
+    def _japan(self, key, a):
+        """Tile key's heights a with GSI Japan's elevation (gsidem.py: its 5 m / 10 m bare-earth DTM, z13 and deeper)
+        put in where it has data, feathered into Mapterhorn's over its edge (_blend). A read that failed keeps
+        Mapterhorn's heights for this run only: the tile is not mirrored and nothing built on it kept (_partial)."""
+        g = self.gsidem
+        if a is None or g is None:
+            return a
+        gm = japanmods.gsidem()
+        z, x, y = key
+        if z < gm.MIN_ZOOM or not gm.covers(z, x, y):
+            return a
+        try:
+            got = g.tile(z, x, y)
+        except (netfetch.FetchError, OSError, ValueError) as e:
+            self._count("gsidem:short")
+            self._partial()
+            revisit.fault()
+            log.debug("gsidem %s: %s: %s", key, type(e).__name__, e)
+            return a
+        if got is None:
+            return a
+        out = self._blend(key, a, *got)
+        if out is not a:
+            self._count("gsidem:tile")
+            with self._lock:
+                self.gsi_served.add(key)
         return out
 
     def _blend(self, key, a, h, ok):
@@ -1725,6 +1758,9 @@ class Dem:
     def _mirror_path(self, key):
         z, x, y = key
         hk = "h" if self.hkdtm is not None and hkdtmmod.covers(z, x, y) else ""     # (made with Hong Kong's DTM)
+        gm = japanmods.gsidem() if self.gsidem is not None else None
+        if gm is not None and z >= gm.MIN_ZOOM and gm.covers(z, x, y):
+            hk += f"j{gm.VERSION}"      # (made with GSI Japan's DTM: its tiles apart, the rest of the mirror as before)
         # (made with the opt-in Canadian lidar, the settings page's Experimental switch: BNE_LIDARBC's own files and
         # its bias, BNE_HRDEM_NEAR's whole HRDEM. Their tiles apart: off, the mirror's tiles as before)
         hk += ("b" if getattr(self, "lidarbc", None) is not None else "") + \
@@ -1899,7 +1935,7 @@ class Dem:
         return None
 
     def _make_tile(self, key):
-        return self._hongkong(key, self._canada(key, self._make_tile0(key)))
+        return self._japan(key, self._hongkong(key, self._canada(key, self._make_tile0(key))))
 
     def _make_tile0(self, key):
         fast.require(678, "DEM source selection")

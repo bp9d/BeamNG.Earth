@@ -1432,7 +1432,9 @@ class OfflineTest(unittest.TestCase):
         c.refresh_status()                                              # the note changed: re-sent
         self.assertEqual(c.writer.msgs[-1]["text"],
                          f"Ready | Degraded: {EOX} unreachable ({nf.ROLES[EOX]})")     # (what it affects)
-        for h in (USGS, MT, "s3.amazonaws.com"):
+        import japanmods
+        g = japanmods.gsidem()          # (GSI Japan's elevation host, registered by the DEM when japan/ is present)
+        for h in (USGS, MT, "s3.amazonaws.com", *((g.HOST,) if g is not None else ())):
             f.host(h).breaker.trip(60.0)
         self.assertTrue(f.offline)
         c.refresh_status()

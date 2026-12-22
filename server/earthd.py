@@ -1881,7 +1881,8 @@ class Server:
         self.restart_wanted = False
         self._fast_lock = threading.Lock()
         if cache is not None:
-            for producer in (self.dem, self.imagery, self.deshadow, self.colormatch):
+            for producer in (self.dem, self.imagery, self.deshadow, self.colormatch,
+                             getattr(self.dem, "gsidem", None)):     # (GSI Japan's tiles: the same disk cache)
                 if producer is not None:
                     producer.disk = cache
 
