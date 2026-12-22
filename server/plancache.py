@@ -332,9 +332,12 @@ class PlanCache:
         # (by PLANS_FORMAT, not the code: kept across updates, the user, 2026-11-02; a cell with Hong Kong's measured
         # heights or terrain its own: the plans made there before, or with BNE_ROADZ_HK / BNE_HKDTM off, are not those)
         import roadsurf
+        import japanmods
+        g = japanmods.gsidem()      # (a cell on GSI Japan's DTM its own, likewise: gsidem.cell_tags)
         return revisit.format_key("plans", plans_format(), *self.persist[1],
                                   (int(key[0]), int(key[1]), int(key[2])), *roadz.hk_tags(key), *roadz.tlm_tags(key),
-                                  *roadsurf.cell_tags(key))     # (the photo's road surfaces round it: other kinds)
+                                  *roadsurf.cell_tags(key),     # (the photo's road surfaces round it: other kinds)
+                                  *(g.cell_tags(key) if g is not None else ()))
 
     def _where(self, key):
         """revisit.where of cell key's plans (the map's cache view), or None."""

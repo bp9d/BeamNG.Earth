@@ -51,3 +51,12 @@ native/weathersynth/assets/tex_bank.bin
 server/earthfast.FAST-BUILD-do-not-commit
 *.prof
 native/dempack/target/
+
+# PLATEAU source zips and generated per-cell data (large; rebuild with japan/install_city.py)
+japan/plateau_data/
+japan/plateau/
+
+# Japan vegetation grass masks (converted by japan/jpveg_converter.py)
+japan/jpveg_data/
+# PLATEAU road areas per cell (japan/plateau_tran.py)
+japan/plateau_tran_data/
