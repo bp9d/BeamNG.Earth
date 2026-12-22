@@ -3,7 +3,8 @@
 PLATEAU (Project PLATEAU, MLIT Japan) publishes each city's 3D city model as CityGML. The building
 footprints and their heights are what BeamNG.Earth's buildings need (buildings.py.plan reads Overture
 attributes: class, height, num_floors, roof_shape). This converter turns a PLATEAU zip's `udx/bldg/*.gml`
-into GeoJSON building footprints with `height`, `num_floors` and `roof_type` properties.
+into GeoJSON building footprints with `height`, `num_floors` and `roof_type` properties, and the building's `usage`,
+`structure` and `year` codes where known (as PLATEAU writes them: plateau_layer.py reads them).
 
     # one GeoJSON for the whole city
     python japan/plateau_converter.py japan/plateau/40130_fukuoka-shi_city_2024_citygml_2_op.zip \
@@ -88,6 +89,9 @@ _HIGHLIGHT = 98         # and the brightest 2 % (glare off glass and metal)
 
 # storeysAboveGround / storeysBelowGround use 9999 for "unknown"
 _UNKNOWN = 9999
+_USAGE_UNKNOWN = 461        # Building_usage.xml's "unknown", ...
+_STRUCTURE_UNKNOWN = 611    # ... BuildingDetailAttribute_buildingStructureType.xml's ...
+_YEARS = (1800, 2100)       # ... and a yearOfConstruction outside these (0001)
 CELL_ZOOM = 14          # mapcells.ZOOM: the map-data cell the split files are keyed by
 MAX_LAT = 85.0511287798066
 
@@ -144,6 +148,32 @@ def _int(el):
     if v is None or int(v) == _UNKNOWN:
         return None
     return int(v)
+
+
+def _code(el):
+    """int of an element's text when it is all digits, else None."""
+    text = (el.text or "").strip() if el is not None else ""
+    return int(text) if text.isdecimal() else None
+
+
+def _attributes(building):
+    """{"usage", "structure", "year"} of a bldg:Building, the keys PLATEAU does not know left out. The codes are the
+    city's codelists' (plateau_layer.py maps them: a new table needs no reconversion)."""
+    out = {}
+    usage = _code(building.find(f"{_BLDG}usage"))
+    if usage is not None and usage != _USAGE_UNKNOWN:
+        out["usage"] = usage
+    # (uro:'s namespace differs between the cities' i-UR versions: the local name only. The first one: the Building's
+    # own comes before its BuildingParts')
+    st = next((el for el in building.iter()
+               if isinstance(el.tag, str) and el.tag.rsplit("}", 1)[-1] == "buildingStructureType"), None)
+    structure = _code(st)
+    if structure is not None and structure != _STRUCTURE_UNKNOWN:
+        out["structure"] = structure
+    year = _code(building.find(f"{_BLDG}yearOfConstruction"))
+    if year is not None and _YEARS[0] <= year <= _YEARS[1]:
+        out["year"] = year
+    return out
 
 
 def _surface_rings(building):
@@ -230,6 +260,7 @@ def _building_feature(building):
     parts = _parts(building, surf) if surf["roof"] else None
     if parts:
         props["parts"] = parts
+    props.update(_attributes(building))
     return {"type": "Feature", "properties": props, "geometry": {"type": "Polygon", "coordinates": fp}}, surf
 
 

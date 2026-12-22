@@ -193,6 +193,42 @@ class ColourTest(unittest.TestCase):
         self.assertIsNone(conv._color(np.full((3, 3), 100.0)))
 
 
+_URO = ("https://www.geospatial.jp/iur/uro/1.4", "https://www.geospatial.jp/iur/uro/3.1")
+
+
+def _attr_gml(usage=None, structure=None, year=None, uro=_URO[0]):
+    """_gml's building with these attributes (the texts PLATEAU writes; None: no element)."""
+    add = ""
+    if usage is not None:
+        add += f"<bldg:usage>{usage}</bldg:usage>"
+    if year is not None:
+        add += f"<bldg:yearOfConstruction>{year}</bldg:yearOfConstruction>"
+    if structure is not None:
+        add += (f'<uro:buildingDetailAttribute xmlns:uro="{uro}"><uro:BuildingDetailAttribute>'
+                f"<uro:buildingStructureType>{structure}</uro:buildingStructureType>"
+                "</uro:BuildingDetailAttribute></uro:buildingDetailAttribute>")
+    return _gml([]).replace("<bldg:lod0FootPrint>", add + "<bldg:lod0FootPrint>")
+
+
+class AttributeTest(unittest.TestCase):
+    def _props(self, gml):
+        return conv.convert_zip(_zip(gml))[0]["properties"]
+
+    def test_usage_structure_year(self):
+        p = self._props(_attr_gml(411, 601, 1985))
+        self.assertEqual((p["usage"], p["structure"], p["year"]), (411, 601, 1985))
+
+    def test_unknown_values_leave_no_key(self):
+        for gml in (_attr_gml(461, 611, "0001"), _attr_gml("x", "", 2101), _attr_gml()):
+            p = self._props(gml)
+            for k in ("usage", "structure", "year"):
+                self.assertNotIn(k, p)
+
+    def test_structure_whatever_the_uro_namespace(self):
+        for uro in _URO:
+            self.assertEqual(self._props(_attr_gml(structure=603, uro=uro))["structure"], 603)
+
+
 class SplitTest(unittest.TestCase):
     def _f(self, fid, lon=LON, lat=LAT):
         ring = [[lon, lat], [lon + 1e-4, lat], [lon + 1e-4, lat + 1e-4], [lon, lat]]
