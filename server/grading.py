@@ -647,12 +647,72 @@ UNDER_ANY_ON = os.environ.get("BNE_UNDERPASS_ANY", "on") != "off"
 import crossings as _xs
 import structures as _st
 import carriageways as _cw
+import mouthprofile
+import ownsurface
 CW_SWITCH = os.environ.get("BNE_CARRIAGEWAYS", "on") != "off"
 CW_ON = _xs.ON and CW_SWITCH            # carriageways.py: a motorway's roads and decks as one profile (with BNE_INTERCHANGE)
+# (japan/profile) a carriageway's tunnels are links of its chains: the roads, the decks and the tunnels' floors one
+# profile, the tunnels' floors taken from it (roads.TUNNEL_Z_HOOK). The chains stopped at the portals: a deck between two
+# bores was a chain of its own, held to the valley under it (Route 3's Joyama tunnels, 33.831 N 130.606 E: the deck
+# 20 m under both floors; the other way 3.8 m under the next floor). BNE_CW_TUNNELS=off: as before
+CW_TUNNELS = os.environ.get("BNE_CW_TUNNELS", "on") != "off"
+CW_TUNNEL_CLEAR_M = 7.0  # m a road crossing over a carriageway's tunnel is held over its floor at least (tube and rock)
+CW_TUNNEL_TRUST_M = 12.0  # m from a portal over which the ground's weight rises from 0 (a deck's end: TRUST_M; a portal's
+                         # approach lies in its cutting, the bare-earth DTM's: held looser, it floated metres over it)
+# (japan/profile) a carriageway's link ranks just under its road in the ground blend (road_rank's rule: a Spec's cls has
+# no "_link", so grade_rank gave a slip road its trunk's rank, and where the two run side by side at different heights
+# their grounds were blended: Joyama's link dropping to its tunnel 9 m beside Route 3 dented the road 0.3 m at its
+# portal). Where the carriageways are solved (_apply_carriageways). BNE_CW_LINK_RANK=off: as before
+CW_LINK_RANK = os.environ.get("BNE_CW_LINK_RANK", "on") != "off"
+CW_RANK_HEIGHT_FADE_M = 5.0  # m (with CW_LINK_RANK, where the carriageways are solved) RANK_HEIGHT_FADE_M's ease fades
+                            # out over: 8 m pulled the link 7.3 m under Route 3 0.4 m up toward it at its portal
+# (japan/profile) the weight of a carriageway's ground (carriageways.GROUND_W) in the solver's region: the GSI's bare-earth
+# DTM has the roads' own surfaces in it, and at 0.2 a profile was too stiff to follow them (half of a rise 800 m long):
+# the Munakata bypass 3.5 m under its ground at the top of a 2 km slope and 2.7 m over it at the foot, its slip roads
+# meeting it in steps (33.7930 N 130.5714 E, 2026-12-20). The grade and curve limits hold as before.
+# BNE_CW_GROUND_REGION=0.2: as before
+CW_GROUND_REGION_W = float(os.environ.get("BNE_CW_GROUND_REGION", "5"))
+CW_TUNNEL_ANCHOR_M = 150.0  # m out of a portal its road's first ground (TRUST_M / 2 or more off a deck's end too) is looked for
+# (japan/profile) a deck that runs on into a portal (the bridge ends at the mouth): nothing graded the ground under it,
+# and where the hill rises toward the portal it stood through the deck, a wall across the road in front of the mouth
+# (Route 3's southbound Joyama portal, 33.8340 N 130.6075 E: 2.4 m over the deck 8-20 m out). The ground there, from
+# the portal outwards along the deck while it stands near or over the floor's line, and a half width out at least, is
+# graded under that line (_Planner._mouth_outs; where the carriageways are solved). BNE_CW_MOUTH_OUT=off: as before
+CW_MOUTH_OUT = os.environ.get("BNE_CW_MOUTH_OUT", "on") != "off"
+CW_MOUTH_OUT_MAX_M = 40.0   # m out of a portal along the deck at most
+# (japan/profile) a carriageway family road's portal ground (_mouth_plans: no grade rank, it gave way to nothing) takes
+# its road's rank where the carriageways are solved: Joyama's link portal 10 m beside Route 3 graded the road's edge
+# down to its floor, 3-5 m out of its centre 1.2-7 m low ("still dented", the user 2026-12-09). BNE_CW_MOUTH_RANK=off:
+# as before
+CW_MOUTH_RANK = os.environ.get("BNE_CW_MOUTH_RANK", "on") != "off"
+# (japan/profile) the ground over a carriageway's tube from its portal to a carriageway crossing over it at a skew
+# (roads._skew_portals moved the portal out from under it): level with that road, as it is built (an apron behind the
+# portal at the road's height), not the DEM's old slope 4-7 m under its edge (Joyama's link under Route 3: the tube
+# stood out of it, its terrain holes along the road). _Planner._mouth_lids. BNE_CW_MOUTH_LID=off: none
+CW_MOUTH_LID = os.environ.get("BNE_CW_MOUTH_LID", "on") != "off"
+CW_MOUTH_LID_IN_M = 7.0     # m inside the portal it begins (past the mouth's plan and its hole)
+CW_MOUTH_LID_SIDE_M = 1.0   # m past the tube's walls either side
+CW_MOUTH_LID_OVER_M = 5.5   # m over the tube's floor at least (the lowest tube of a major road, its soil)
+CW_MOUTH_OUT_STEP_M = 2.0   # m between the samples
+CW_MOUTH_OUT_UNDER_M = 0.5  # m the ground falls under the floor's line where the run stops (the deck's span begins)
+CW_MOUTH_OUT_OVER_M = 0.3   # m some sample's ground stands over the line at least (else the half width alone)
+CW_MOUTH_OUT_DROP_M = 0.8   # m the ground is graded under the line past the portal: inside the deck's slab (DECK_MIN_DEPTH);
+                            # at the line it stood flush with the deck, grass and rock through the road at both ends of
+                            # Joyama's middle bridge (the user's car wrecked on one)
 CW_MAX_M = 8000.0       # m: a carriageway chain is cut here (a branch point or a loose end comes long before)
 CW_HEADROOM_M = roadsmod.MIN_BRIDGE_HEADROOM_M + roadsmod.BRIDGE_HEADROOM_MARGIN_M   # m of headroom the carriageways
                         # keep over one another, the roads and the tracks under them (+ the deck's depth): the decks' own
                         # (roads.deck_road_clear), so their girders clear what they span
+# (japan/profile) the same over a road in the solver's region: Japan's road clearance (4.5 m, the Road Structure
+# Ordinance) and a margin. With the decks at their measured height (CW_GROUND_REGION_W) the 6.15 m above dug streets
+# under them 0.5-1.4 m that clear them as they are (the Munakata bypass, 2026-12-20). Over rails: as elsewhere
+CW_HEADROOM_REGION_M = float(os.environ.get("BNE_CW_HEADROOM_REGION", "4.7"))
+CW_LOOSEN = os.environ.get("BNE_CW_LOOSEN", "on") != "off"      # (a region's level without a solution: _cw_loosen)
+CW_LOOSEN_TRIES = 8
+CW_UNDER_REGION = os.environ.get("BNE_CW_UNDER_REGION", "on") != "off"    # (the ground beside decks trusted there)
+CW_LOOSEN_BY = 1.5
+CW_DIP_FREE_M = 110.0   # m from a solved crossing a dipped road's ceiling (dip_ceiling) opens from, gone by XS_FLOOR_M
+CW_DIP_FREE_R = 100.0
 CW_NONFAM_HI = False    # other roads' decks over a carriageway bound it: off (their decks rise over it as before; from their
                         # ends' ground a deck read low and dipped the Mitchell Freeway ~1 m under each street bridge)
 CW_MIN_SIN = 0.3        # two carriageways crossing at a flatter angle are not a grade separation (lines along each other)
@@ -721,6 +781,13 @@ def _cw_level(q):
 
 def _cw_half(q):
     return float(q[6]) if len(q) > 6 else 5.0
+
+
+def _cw_tun(q):
+    """Is a carriageway part a tunnel's (CW_TUNNELS)?"""
+    return bool(q[7]) if len(q) > 7 else False
+
+
 CW_MAX_DIG_M = 2.5      # m a carriageway is lowered at most under another road's deck (the deck is low for the rest)
 CW_UNDER_M = 10.0       # m from a deck's line the ground under it is not trusted, rising to trusted at twice that
 CW_MARGIN_M = 1200.0    # m past its home cell a cluster's chains reach (the farthest barely move the cell's)
@@ -750,11 +817,80 @@ def _xs_here(frame, pt):
     return _xs.on_at(float(np.asarray(la)[0]), float(np.asarray(lo)[0]))
 
 
+_in_region = _xs.in_region
+
+
+def _cw_loosen(level, stage, couplings, ties, data):
+    """A level of a region's carriageways that cannot be solved (level: its chains, their data, its couplings) made
+    solvable, in place: the chains below that hold an end of it (stage) solved with it; where none is left, its limits
+    (data) half as steep again. Only of the linked chains that cannot be met: one deck 4 m over an approach held at its
+    ground 63 m off took a whole region's solve with it, and every deck round it fell back to the ground (Route 3
+    through Onga, 33.8495 N 130.6775 E, the user 2026-12-20). False: nothing left to do. Pure in its inputs."""
+    idx, d_, cp = level
+    par = list(range(len(idx)))
+
+    def root(n):
+        while par[n] != n:
+            n = par[n]
+        return n
+    for a, _i, b, _j, _k, _v in cp:
+        par[root(a)] = root(b)
+    groups = {}
+    for m in range(len(idx)):
+        groups.setdefault(root(m), []).append(m)
+    done = False
+    for g in groups.values():
+        loc = {m: k for k, m in enumerate(g)}
+        try:
+            _cw.solve([d_[m] for m in g], [(loc[a], i, loc[b], j, k, v) for a, i, b, j, k, v in cp if a in loc])
+            continue
+        except _cw.SolveFailure:
+            pass
+        mine = {idx[m] for m in g}
+        top = max(stage[n] for n in mine)
+        low = {x for a, _i, b, _j, k, _v in couplings if k == "eq" for x, y in ((a, b), (b, a))
+               if y in mine and stage[x] < top}
+        while True:         # (two parts ordered by one level's solve stay on one level)
+            more = {x for q in ties for x, y in ((q[0], q[2]), (q[2], q[0])) if y in low and stage[x] < top} - low
+            if not more:
+                break
+            low |= more
+        for n in low:
+            stage[n] = top
+        if not low:
+            for n in mine:
+                data[n]["grade"] *= CW_LOOSEN_BY
+                data[n]["K"] /= CW_LOOSEN_BY
+        done = True
+    return done
+
+
+def _cw_headroom(frame, pt):
+    """m a carriageway's deck clears a road under it at the frame ENU point pt, without its own depth. Pure in the
+    place."""
+    la, lo, _ = frame.enu_to_geodetic(np.array([float(pt[0])]), np.array([float(pt[1])]), 0.0)
+    return CW_HEADROOM_REGION_M if _in_region(np.asarray(la)[0], np.asarray(lo)[0]) else CW_HEADROOM_M
+
+
+def dip_ceiling(t, past, dq, region):
+    """The most a road dipped to height t under a solved deck stands at, past m beyond the deck's fill, dq m from the
+    crossing: rising at UNDER_GRADE, and ended at XS_FLOOR_M. region: steeper, and opening before its end: a street
+    climbing 7-8 % never came back to its ground under the 6 % line, and stepped 4.2 m where that ended (33.7960 N
+    130.5767 E, 2026-12-20). Pure."""
+    if not region:
+        return t + past * UNDER_GRADE
+    open_ = np.maximum(dq - CW_DIP_FREE_M, 0.0)
+    return t + past * UNDER_MAX_GRADE + open_ * open_ / CW_DIP_FREE_R
+
+
 def _cw_here(frame, pt):
     """CW_ON, or the carriageways in the solver's region at the frame ENU point pt."""
     return CW_ON or (CW_SWITCH and _xs_here(frame, pt))
 
 XS_FIXED_GRADE = 0.03   # a solved motorway's or trunk's ramps rise at this (_lift_approaches)
+CW_OVER_OPEN = os.environ.get("BNE_CW_OVER_OPEN", "on").lower() != "off"    # (japan/profile: runs_clear_of)
+CW_OVER_OPEN_M = 2.0    # m kept between the road's edge and the open cut under it
+DIP_STRAIGHT = os.environ.get("BNE_DIP_STRAIGHT", "on").lower() != "off"    # (japan/profile: _road_fids)
 XS_FLOOR_M = 150.0      # m round a solved crossing no road is dug under its target (_lower_underpasses)
 # ... but on coarse elevation (dem.coarse_at: the 30 m global model) a street's dip stays on the street: an overpass's
 # embankments are smeared away there and its ramps, held down by the streets beside them, leave the whole clearance to
@@ -2784,6 +2920,7 @@ class _Planner:
             portals = {}
             secs = self._tunnel_sections(feats, key, portals=portals)
             covered = {f.rsplit("#", 1)[0] for f, _s, _xy, _z, k in secs if k}
+            over = None
             for fid, spec, xy, z, k in secs:
                 if k == 0:
                     p = Plan(xy, z, spec.width / 2 + shoulder(spec))
@@ -2794,10 +2931,24 @@ class _Planner:
                     # Vienna: a bus lane stepped 1.2 m down to it, GitHub #1169). An open stretch by a portal is a real
                     # trench, the roads beside it on the cover: they keep their ground)
                     p.open_tunnel = OPEN_TUNNEL_EASE and fid.rsplit("#", 1)[0] not in covered
+                    if CW_OVER_OPEN and len(xy) and self._xy_in_region(xy[0]):
+                        over = self._cw_ground_lines(feats) if over is None else over
+                        for a, b in runs_clear_of(xy, p.half, over):
+                            q = Plan(xy[a:b], z[a:b], p.half)
+                            q.rank, q.open_tunnel = p.rank, p.open_tunnel
+                            plans.append((fid + TUNNEL_TAG, q))
+                        continue
                     plans.append((fid + TUNNEL_TAG, p))
             if roadsmod.UNDERWATER_BOX:
                 plans = self._approach_plans(plans, self._approach_profiles(key))
-            plans.extend(self._mouth_plans(secs, portals))
+            mouths = self._mouth_plans(secs, portals)
+            if CW_MOUTH_RANK:
+                self._mouth_ranks(mouths, secs)
+            plans.extend(mouths)
+            if CW_MOUTH_OUT:
+                plans.extend(self._mouth_outs(secs, portals))
+            if CW_MOUTH_LID:
+                plans.extend(self._mouth_lids(secs, base, portals))
             covers = [(xy, spec.width / 2 + TUNNEL_KEEP_M) for _f, spec, xy, _z, k in _twin_trimmed(secs) if k]
             opens = [(xy, spec) for _f, spec, xy, _z, k in secs if k == 0]
         # (the plans' roads as the road stage made them, or not: a tunnel's portals are graded by the stage alone,
@@ -3204,6 +3355,14 @@ class _Planner:
                 except Exception as e:      # the plans as the passes left them rather than no grading
                     _caught(e)
                     log.debug("grading: structure ends of %s: %s: %s", key, type(e).__name__, e)
+            if mouthprofile.ON and _cw_any() and plans:
+                try:            # (japan/profile) the side roads' ends as one curve from the through road's surface
+                    b = key.bounds()
+                    if _xs.on_at((b[1] + b[3]) / 2, (b[0] + b[2]) / 2):
+                        mouthprofile.apply(plans, _replan)
+                except Exception as e:      # the plans as snapped rather than no grading
+                    _caught(e)
+                    log.warning("grading: side roads' mouths of %s: %s: %s", key, type(e).__name__, e)
             if plans:
                 try:            # a pass road's widened hairpins (roads.HAIRPIN_*): its core wider round each
                     hairpin_cores(plans, pspecs, self.frame)
@@ -4441,7 +4600,7 @@ class _Planner:
                 cands.append((i, float(s[j] + t[j] * (s[j + 1] - s[j])), deck - clear))
                 decks.append((deck, fixed))
                 cand_xs.append((bi, pt))
-                cand_cw.append(None if cz is None else deck - (CW_HEADROOM_M + roadsmod.deck_depth(
+                cand_cw.append(None if cz is None else deck - (_cw_headroom(self.frame, pt) + roadsmod.deck_depth(
                     roadsmod.geom_span([b])) + ROAD_LIFT))
         if not cands:
             return
@@ -4461,6 +4620,9 @@ class _Planner:
                 u = _xs.dir_at(lines[i], pt)
                 tl = _xs.trusted_under(pt, u, 8.0, lambda p_: self._z_raw(p_))
                 tl = z if tl is None else min(tl, z)
+                if _xs.MEASURED_ENDS and self._xy_in_region(pt):
+                    under = roadsmod.deck_depth(roadsmod.geom_span([spans[bi][0]])) + ROAD_LIFT
+                    top_cw = max(top_cw, deck - _xs.measured_clear(deck - tl, deck - top_cw, under))
                 target = max(min(tl, top_cw), z - UNDER_MAX_DROP_M)
                 if UNDER_SEA_ON and z >= floor:
                     target = max(target, floor)
@@ -4470,7 +4632,8 @@ class _Planner:
                 if target < z - 0.1:
                     requirements.append((i, sc, z - target))
                     xs_floor.append((np.asarray(pt, f64), target, _road_fids(i, lines, [ground[g][3] for g in gids],
-                                                                            gids), 8.0 + _xs.UNDER_GAP_M))
+                                                                            gids, straight=self._straight(pt)),
+                                     8.0 + _xs.UNDER_GAP_M))
                 continue
             sol = self._xsolve_here(spans[bi][0]) if _xs_any() and not rail_span[bi] else None
             if sol is not None and sol["cross"]:
@@ -4488,7 +4651,8 @@ class _Planner:
                     if target < z - 0.1:
                         requirements.append((i, sc, z - target))
                         xs_floor.append((np.asarray(pt, f64), target, _road_fids(i, lines, [ground[g][3] for g in gids],
-                                                                                gids), sol["reach"]))
+                                                                                gids, straight=self._straight(pt)),
+                                         sol["reach"]))
                     continue
             if rail_span[bi] and lidar and n_c not in signed and \
                     railwaysmod.level_bridge(self.frame, spans[bi][0], lines[i], sc):
@@ -4550,6 +4714,9 @@ class _Planner:
             z0 = np.asarray(p.z, f64)
             z1 = z0 + offset
             if xs_floor:
+                floor_la, floor_lo, _ = self.frame.enu_to_geodetic(np.array([f_[0][0] for f_ in xs_floor]),
+                                                                   np.array([f_[0][1] for f_ in xs_floor]), 0.0)
+                floor_in = [_in_region(a_, b_) for a_, b_ in zip(np.asarray(floor_la), np.asarray(floor_lo))]
                 # (crossings.ON: a solved crossing's target is a height, not a depth: the dip, made as a depth from the
                 # road's ground there, went on 1.5 m under it where the plan beside lidar's fill was already lower,
                 # Wezep's street 10 m from the A28. Nothing near one goes under it, nor over its own height)
@@ -4560,7 +4727,7 @@ class _Planner:
                 # side by side was held at the slip road's target, 1.3 m over the motorway's, and the motorway's deck
                 # humped over it, Perth's Mitchell Freeway at Roe Street, the user 2026-11-01)
                 low_t = np.full(len(z1), np.inf)
-                for q, t, qfids, reach in xs_floor:
+                for (q, t, qfids, reach), in_r in zip(xs_floor, floor_in):
                     dq = dnp.hypot(xy[:, 0] - q[0], xy[:, 1] - q[1])
                     if dq.min() > XS_FLOOR_M:
                         continue
@@ -4568,7 +4735,7 @@ class _Planner:
                         # (and the parts continuing it, of its class: a dual carriageway's halves past the deck. Not on
                         # coarse elevation: there the dip stays as deep as fits on its street's run, #655's rather a
                         # lower bridge than a sunken neighbourhood; held at the solve's target it went on 8 m deep)
-                        cap = t + np.maximum(dq - reach, 0.0) * UNDER_GRADE
+                        cap = dip_ceiling(t, np.maximum(dq - reach, 0.0), dq, in_r)
                         z1 = np.where(dq <= XS_FLOOR_M, np.minimum(z1, np.maximum(cap, np.minimum(z0, t))), z1)
                     low_t = np.where(dq <= XS_FLOOR_M, np.minimum(low_t, t), low_t)
                 z1 = np.where(np.isfinite(low_t), np.maximum(z1, np.minimum(z0, low_t)), z1)
@@ -4643,7 +4810,8 @@ class _Planner:
     @_marked("_cw_cells", lambda self, k: str(k))
     def _cw_cell_parts(self, k):
         """Cell k's parts of the motorway and trunk families: [(key, line (n, 2), is_bridge, cls, feature id, level,
-        half width)], each once (level: a bridge's OSM layer, 1 without one; 0 on the ground)."""
+        half width, is_tunnel)], each once (level: a bridge's OSM layer, 1 without one; 0 on the ground and in a tunnel;
+        is_tunnel: CW_TUNNELS, a tunnel's part, is_bridge False)."""
         memo = self.__dict__.setdefault("_cw_cells", {})
         sk = str(k)
         with self.lock:
@@ -4654,26 +4822,59 @@ class _Planner:
         c = self._cell_enu(k)
         out, seen = [], set()
         nb = len(c["bridges"])
-        items = [(ln, False, cls, gid[0], 0.0, float(h)) for (ln, h, cls), gid in zip(c["ground"], c["ground_ids"])]
-        items += [(ln, True, cls, fid, float(lv), float(h))
+        items = [(ln, False, cls, gid[0], 0.0, float(h), False)
+                 for (ln, h, cls), gid in zip(c["ground"], c["ground_ids"])]
+        items += [(ln, True, cls, fid, float(lv), float(h), False)
                   for ln, cls, fid, lv, h in zip(c["bridges"], c.get("bridge_cls", [None] * nb),
                                                  c.get("bridge_ids", [None] * nb), c.get("bridge_levels", [1.0] * nb),
                                                  c.get("bridge_half", [4.0] * nb))]
-        for ln, br, cls, fid, lv, half in items:
+        if CW_TUNNELS:
+            items += [(ln, False, cls, fid, 0.0, h, True) for ln, cls, fid, h in self._cw_cell_tunnels(k)]
+        for ln, br, cls, fid, lv, half, tun in items:
             if _cw.family(cls) is None or len(ln) < 2:
                 continue
             ln = np.asarray(ln, np.float64)[:, :2]
-            key = ("b" if br else "g", round(float(ln[0, 0]), 1), round(float(ln[0, 1]), 1),
+            key = ("t" if tun else "b" if br else "g", round(float(ln[0, 0]), 1), round(float(ln[0, 1]), 1),
                    round(float(ln[-1, 0]), 1), round(float(ln[-1, 1]), 1))
             if key in seen:
                 continue
             seen.add(key)
-            out.append((key, ln, br, str(cls), fid, lv, half))
+            out.append((key, ln, br, str(cls), fid, lv, half, tun))
         with self.lock:
             if len(memo) > 512:
                 memo.clear()
             memo[sk] = out
             self._marks_at("_cw_cells", sk)
+        return out
+
+    def _cw_cell_tunnels(self, k):
+        """Cell k's tunnel parts of the motorway and trunk families in the anchor frame: [(line (n, 2), class (a link's
+        "_link"), feature id, half width)], placed as the ground roads and decks of _cell_enu are (their ends meet)."""
+        f = self.md.cell(k, layers=("roads",), kind="demand").layers.get("roads")
+        if f is None or not len(f):
+            return []
+        ts = roadsmod.tunnel_specs(f)
+        if not any(sp is not None for sp in ts):
+            return []
+        placement = roadsmod.placement_context([f], None, self.widths)
+        out = []
+        for i, sp in enumerate(ts):
+            if sp is None:
+                continue
+            cls = getattr(sp, "cls", None)
+            cls = cls + "_link" if cls is not None and _is_link(sp) else cls
+            if _cw.family(cls) is None:
+                continue
+            fid = str(f.ids[i])
+            ps = roadsmod.tunnel_parts(f, i)
+            for _j, ring in roadsmod.keyed(roadsmod.part_keys(f, i, "tunnel") if ps else None, ps):
+                ring = placement.ring(self.frame, f, i, np.asarray(ring, np.float64), sp, fid)
+                ring = np.asarray(ring, np.float64)
+                if len(ring) < 2:
+                    continue
+                e, n, _ = self.frame.geodetic_to_enu(ring[:, 1], ring[:, 0], 0.0)
+                out.append((np.stack([np.asarray(e, np.float64), np.asarray(n, np.float64)], axis=1), cls, fid,
+                            float(getattr(sp, "width", None) or 8.0) / 2))
         return out
 
     def _z_raw(self, p):
@@ -4769,6 +4970,7 @@ class _Planner:
     def _cw_cluster_solve(self, chains):
         f64 = np.float64
         data, samples = [], []
+        portal_anchors = []         # (chain, sample): CW_TUNNELS' anchors out of the portals
         for ch in chains:
             parts, order = ch
             xy, s, pi, br, fe = _cw.sample(parts, order)
@@ -4780,23 +4982,56 @@ class _Planner:
                 ok[:] = True
             elif not ok.all():                          # (no elevation there: the nearest that is)
                 raw = dnp.interp(s, s[ok], raw[ok])
-            g = ~br
+            # (CW_TUNNELS: a tunnel's samples are no ground of the road's, the hill over it; nor, as by a deck's end,
+            # the ground CW_TUNNEL_TRUST_M out of its portal: a mapped portal up the cutting's slope, the road climbed it)
+            tn = np.array([_cw_tun(parts[i]) for i in pi], bool) if len(pi) else np.zeros(0, bool)
+            st_ = br | tn
+            w_t = None
+            if tn.any():
+                ch_ = np.flatnonzero(tn[1:] != tn[:-1])
+                cut = np.r_[s[ch_], s[ch_ + 1]] if len(ch_) else np.zeros(0)
+                fe_t = np.min(np.abs(s[:, None] - cut[None, :]), axis=1) if len(cut) else np.full(len(s), np.inf)
+                w_t = _cw.weights(st_, fe_t, CW_TUNNEL_TRUST_M)
+                if (~tn).sum() >= 1:            # (over a tunnel: the line between what is not)
+                    raw = raw.copy()
+                    raw[tn] = dnp.interp(s[tn], s[~tn], raw[~tn])
+            g = ~st_
             if g.sum() >= 2:
                 t = dnp.interp(s, s[g], raw[g])          # (the ground across the bridges, for the filters)
                 t = smooth_profile(median_profile(t, _cw.STEP_M, MEDIAN_M), _cw.STEP_M, SIGMA_MAJOR_M)
             else:
                 t = raw.copy()
-            w = _cw.weights(br, fe) * _cw.GROUND_W
-            # (its ends, where it meets the rest of the network, on their ground: unless on a bridge, a joint of decks)
+            mid = len(s) // 2
+            gw = CW_GROUND_REGION_W if _in_region(la[mid], lo[mid]) else _cw.GROUND_W
+            w = _cw.weights(st_, fe) * gw
+            if w_t is not None:
+                w = np.minimum(w, w_t * gw)
+            # (its ends, where it meets the rest of the network, on their ground: unless on a bridge, a joint of decks,
+            # or in a tunnel)
             for e in (0, len(w) - 1):
-                if not br[e]:
+                if not st_[e]:
                     w[e] = _cw.ANCHOR_W
+            if tn.any():
+                # (a portal was a chain's end, held there at ANCHOR_W: the road going on through the tunnel is held so
+                # on its first ground CW_TUNNEL_TRUST_M or more out of the portal (past a deck there; within
+                # CW_TUNNEL_ANCHOR_M), not at the mapped portal on the cutting's slope. Without it a link out of a tunnel
+                # floated 3-6 m over its ground, and a carriageway was drawn straight through a tunnel, a deck and a
+                # hill beyond them, 8 m under the hill, held by nothing)
+                # (set after the ground by the decks is let go below: the anchor by a deck past the portal too)
+                for j in np.flatnonzero(tn[1:] != tn[:-1]):
+                    a_, out_ = (j, -1) if tn[j + 1] else (j + 1, 1)    # (the outside sample at the portal, outwards)
+                    q = a_
+                    while 0 <= q < len(s) and not tn[q] and abs(s[q] - s[a_]) <= CW_TUNNEL_ANCHOR_M:
+                        if g[q] and abs(s[q] - s[a_]) >= CW_TUNNEL_TRUST_M and fe[q] >= _cw.TRUST_M / 2:
+                            portal_anchors.append((len(data), q))
+                            break
+                        q += out_
             if g.sum() < 2:
                 w = np.where(np.arange(len(w)) < 0, 0.0, 1e-3)      # (all bridge: held lightly to the ground)
             # the steepest of its parts' classes' limits (a chain is of one family; a link's limits are looser)
             gr = max(_cw.limits(p_[3])[0] for p_ in parts)
             K = min(_cw.limits(p_[3])[1] for p_ in parts)
-            data.append(dict(t=t, w=w, grade=gr, K=K, lo=np.full(len(s), -np.inf), hi=np.full(len(s), np.inf)))
+            data.append(dict(t=t, w=w, grade=gr, K=K, lo=np.full(len(s), -np.inf), hi=np.full(len(s), np.inf), w0=st_))
             samples.append((xy, s, pi, br, raw))
         # bounds: tracks under its decks; other decks (not of the family) over its roads
         allpts = np.concatenate([x[0] for x in samples])
@@ -4824,13 +5059,29 @@ class _Planner:
             return np.asarray(self.elev(np.asarray(a, f64), np.asarray(b_, f64)), f64).ravel()
         # the other roads on the ground (under the decks: they dip to clear them, except on low ground, where the
         # deck rises instead: a dug road there is under the water table, Wezep's street under the A28)
-        streets = [(np.asarray(line, f64)[:, :2], float(half)) for c in cs for line, half, gc in c["ground"]
+        streets = [(np.asarray(line, f64)[:, :2], float(half), gc) for c in cs for line, half, gc in c["ground"]
                    if _cw.family(gc) is None and gc not in _xs.PATHS and gc not in UNGRADED and len(line) >= 2]
 
         def nearest(n, part_i, q):
             xy, s, pi, br, raw = samples[n]
             cand = np.flatnonzero(pi == part_i)
             return int(cand[np.argmin(dnp.hypot(*(xy[cand] - q).T))])
+
+        def measured(n, j):
+            """The deck's height at bridge sample j of chain n as its ground ends have it (crossings.measured_line), or
+            None: the line between them, or past MEASURED_MAX_M the end's MEASURED_NEAR_M from it."""
+            s, off = samples[n][1], data[n]["w0"]
+            a = b_ = j
+            while a > 0 and off[a]:
+                a -= 1
+            while b_ < len(s) - 1 and off[b_]:
+                b_ += 1
+            t, da, db = data[n]["t"], float(s[j] - s[a]), float(s[b_] - s[j])
+            if not off[a] and not off[b_] and da + db <= _xs.MEASURED_MAX_M:
+                return float(t[a] + (t[b_] - t[a]) * da / max(da + db, 1e-9))
+            if not off[a] and da <= min(db, _xs.MEASURED_NEAR_M):
+                return float(t[a])
+            return float(t[b_]) if not off[b_] and db <= _xs.MEASURED_NEAR_M else None
         # (bounding boxes: a deck meets only the streets and tracks near it, a scan of them all at each crossing was
         # most of a region's time: 43 s of a Perth cell's 110, 2026-11-02)
         def boxes_of(ls):
@@ -4859,12 +5110,17 @@ class _Planner:
                         if c[1] < APPROACH_MIN_CROSS_M or c[1] > L - APPROACH_MIN_CROSS_M:
                             continue
                         q = np.asarray(c[2], f64)
-                        sl = min(streets_n, key=lambda st: _seg_dist(st[0], q))[0]
+                        sl, _sh, scls = min(streets_n, key=lambda st: _seg_dist(st[0], q))
                         tl = _xs.trusted_under(q, _xs.dir_at(sl, q), 8.0, zat)
                         if tl is None or tl >= seatiles.SEA_E + _xs.LOW_M:
                             continue
                         j = nearest(n, i, q)
-                        data[n]["lo"][j] = max(data[n]["lo"][j], tl + clear)
+                        if _xs.MEASURED_ENDS and _in_region(la[0], lo[0]):
+                            mz = measured(n, j)
+                            if mz is not None and mz < tl + clear and _xs.measured_ok(mz - tl, scls):
+                                continue        # (as low as its ends' ground has it)
+                        data[n]["lo"][j] = max(data[n]["lo"][j], tl + clear - CW_HEADROOM_M +
+                                               _cw_headroom(self.frame, q))
                 if not p_[2] and nonfam and CW_NONFAM_HI:
                     for c in roadsmod._crossings(nonfam, [p_[1]]):
                         b = nonfam[c[0]]
@@ -4880,7 +5136,10 @@ class _Planner:
         # the ground under any deck (and beside it, its abutments' fill) is not the road's: the elevation fills the gap
         # under a bridge at about the deck's height (a freeway read 2 m up under each street bridge over it)
         decks_all = [np.asarray(line, f64)[:, :2] for c in cs for line in c["bridges"] if len(line) >= 2]
-        if decks_all:
+        # (japan/profile: not in the solver's region, whose elevation has no decks in it (crossings.region). The ramps and
+        # side roads 8-10 m beside a viaduct had no ground at all and ran on level with it, 7 m up through the junctions
+        # they come down to: Route 3 at Onga, 33.852 N 130.668 E, the user 2026-12-20)
+        if decks_all and not (CW_UNDER_REGION and _in_region(la[0], lo[0])):
             A = np.concatenate([d[:-1] for d in decks_all])
             B = np.concatenate([d[1:] for d in decks_all])
             AB = B - A
@@ -4898,6 +5157,8 @@ class _Planner:
                 d = dnp.hypot(*(q[:, None, :] - (A[near][None] + t_[..., None] * AB[near][None])).transpose(2, 0, 1)).min(1)
                 u = np.clip((d - CW_UNDER_M) / CW_UNDER_M, 0.0, 1.0)
                 data[n]["w"][g_] *= u * u * (3.0 - 2.0 * u)
+        for n, q in portal_anchors:         # (CW_TUNNELS: the roads out of the portals, held on their ground)
+            data[n]["w"][q] = max(data[n]["w"][q], _cw.ANCHOR_W)
         # couplings: ends at a branch point equal; one carriageway over another
         couplings = []
         ends = []
@@ -4924,8 +5185,8 @@ class _Planner:
                     for c in lst:
                         ia = int(c[0])
                         pa = chains[na][0][ia]
-                        if pa[2] == pb[2] and not pa[2]:
-                            continue            # (two roads on the ground: a junction, not a separation)
+                        if pa[2] == pb[2] and not pa[2] and _cw_tun(pa) == _cw_tun(pb):
+                            continue            # (two roads on the ground: a junction, not a separation; two tunnels)
                         q = np.asarray(c[2], f64)
                         ua, ub = _xs.dir_at(pa[1], q), _xs.dir_at(pb[1], q)
                         sin = abs(ua[0] * ub[1] - ua[1] * ub[0])
@@ -4977,7 +5238,9 @@ class _Planner:
         ties = []           # (na, ia, nb, ib, q, sin, ua): one level's two parts, the order its solve's
         for na, ia, nb, ib, q, sin, ua in cross:
             pa, pb = chains[na][0][ia], chains[nb][0][ib]
-            if pa[2] and not pb[2]:
+            if _cw_tun(pa) != _cw_tun(pb):
+                a_up = _cw_tun(pb)                  # (a tunnel under whatever crosses it)
+            elif pa[2] and not pb[2]:
                 a_up = True
             elif pb[2] and not pa[2]:
                 a_up = False
@@ -4989,62 +5252,76 @@ class _Planner:
                 ties.append((na, ia, nb, ib, q, sin, ua))
                 continue
             seps += self._cw_overlap(chains, samples, nearest, (na, ia, nb, ib, q, sin, ua), a_up)
-        zs = [None] * len(chains)
         remaining_work = _cw.REGION_WORK_LIMIT
-        for L in sorted(set(stage)):
-            idx = [n for n in range(len(chains)) if stage[n] == L]
-            loc = {n: m for m, n in enumerate(idx)}
-            d_ = [dict(data[n], t=data[n]["t"].copy(), w=data[n]["w"].copy(), lo=data[n]["lo"].copy(),
-                       hi=data[n]["hi"].copy()) for n in idx]
-            cp = []
-            for a_, i_, b_, j_, kind, v in couplings:          # (the branch points: "eq")
-                if a_ in loc and b_ in loc:
-                    cp.append((loc[a_], i_, loc[b_], j_, kind, v))
-                elif a_ in loc and zs[b_] is not None:
-                    d = d_[loc[a_]]
-                    d["lo"][i_] = max(d["lo"][i_], zs[b_][j_])
-                    d["hi"][i_] = min(d["hi"][i_], zs[b_][j_])
-                elif b_ in loc and zs[a_] is not None:
-                    d = d_[loc[b_]]
-                    d["lo"][j_] = max(d["lo"][j_], zs[a_][i_])
-                    d["hi"][j_] = min(d["hi"][j_], zs[a_][i_])
 
-            def bound(lst, cp_):
-                for nu, ju, nl, jl, clear in lst:
-                    if nu in loc and nl in loc:
-                        cp_.append((loc[nu], ju, loc[nl], jl, "ge", clear))
-                    elif nu in loc and zs[nl] is not None:      # (over a kept chain)
-                        d_[loc[nu]]["lo"][ju] = max(d_[loc[nu]]["lo"][ju], zs[nl][jl] + clear)
-                    elif nl in loc and zs[nu] is not None:      # (under a kept chain's deck)
-                        d_[loc[nl]]["hi"][jl] = min(d_[loc[nl]]["hi"][jl], zs[nu][ju] - clear)
-            bound(seps, cp)
-            mine = [t_ for t_ in ties if t_[0] in loc]
+        def solve_levels():
+            zs = [None] * len(chains)
+            for L in sorted(set(stage)):
+                idx = [n for n in range(len(chains)) if stage[n] == L]
+                loc = {n: m for m, n in enumerate(idx)}
+                d_ = [dict(data[n], t=data[n]["t"].copy(), w=data[n]["w"].copy(), lo=data[n]["lo"].copy(),
+                           hi=data[n]["hi"].copy()) for n in idx]
+                cp = []
+                for a_, i_, b_, j_, kind, v in couplings:          # (the branch points: "eq")
+                    if a_ in loc and b_ in loc:
+                        cp.append((loc[a_], i_, loc[b_], j_, kind, v))
+                    elif a_ in loc and zs[b_] is not None:
+                        d = d_[loc[a_]]
+                        d["lo"][i_] = max(d["lo"][i_], zs[b_][j_])
+                        d["hi"][i_] = min(d["hi"][i_], zs[b_][j_])
+                    elif b_ in loc and zs[a_] is not None:
+                        d = d_[loc[b_]]
+                        d["lo"][j_] = max(d["lo"][j_], zs[a_][i_])
+                        d["hi"][j_] = min(d["hi"][j_], zs[a_][i_])
 
-            def solve_stage():
-                nonlocal remaining_work
-                work_per_round = sum(len(d["t"]) for d in d_) + len(cp)
-                reservation = _cw.ROUNDS * work_per_round
-                if reservation > remaining_work:
-                    raise _cw.SolveFailure(f"carriageway level {L}: region work limit "
-                                           f"({reservation} required, {remaining_work} remaining)")
-                info = {}
-                try:
-                    profiles = _cw.solve(d_, cp, rounds=_cw.ROUNDS, diagnostics=info)
-                except _cw.SolveFailure as e:
-                    raise _cw.SolveFailure(f"carriageway level {L}: {e}") from e
-                remaining_work -= info["rounds"] * work_per_round
-                return profiles
+                def bound(lst, cp_):
+                    for nu, ju, nl, jl, clear in lst:
+                        if nu in loc and nl in loc:
+                            cp_.append((loc[nu], ju, loc[nl], jl, "ge", clear))
+                        elif nu in loc and zs[nl] is not None:      # (over a kept chain)
+                            d_[loc[nu]]["lo"][ju] = max(d_[loc[nu]]["lo"][ju], zs[nl][jl] + clear)
+                        elif nl in loc and zs[nu] is not None:      # (under a kept chain's deck)
+                            d_[loc[nl]]["hi"][jl] = min(d_[loc[nl]]["hi"][jl], zs[nu][ju] - clear)
+                bound(seps, cp)
+                mine = [t_ for t_ in ties if t_[0] in loc]
 
-            if mine:
-                pre = solve_stage()
-                tie_seps = []
-                for na, ia, nb, ib, q, sin, ua in mine:
-                    a_up = pre[loc[na]][nearest(na, ia, q)] >= pre[loc[nb]][nearest(nb, ib, q)]
-                    tie_seps += self._cw_overlap(chains, samples, nearest, (na, ia, nb, ib, q, sin, ua), a_up)
-                bound(tie_seps, cp)
-            got = solve_stage()
-            for n in idx:
-                zs[n] = got[loc[n]]
+                def solve_stage():
+                    nonlocal remaining_work
+                    work_per_round = sum(len(d["t"]) for d in d_) + len(cp)
+                    reservation = _cw.ROUNDS * work_per_round
+                    if reservation > remaining_work:
+                        raise _cw.SolveFailure(f"carriageway level {L}: region work limit "
+                                               f"({reservation} required, {remaining_work} remaining)")
+                    info = {}
+                    try:
+                        profiles = _cw.solve(d_, cp, rounds=_cw.ROUNDS, diagnostics=info)
+                    except _cw.SolveFailure as e:
+                        err = _cw.SolveFailure(f"carriageway level {L}: {e}")
+                        err.level = (idx, d_, cp)       # (what could not be met: _cw_loosen)
+                        raise err from e
+                    remaining_work -= info["rounds"] * work_per_round
+                    return profiles
+
+                if mine:
+                    pre = solve_stage()
+                    tie_seps = []
+                    for na, ia, nb, ib, q, sin, ua in mine:
+                        a_up = pre[loc[na]][nearest(na, ia, q)] >= pre[loc[nb]][nearest(nb, ib, q)]
+                        tie_seps += self._cw_overlap(chains, samples, nearest, (na, ia, nb, ib, q, sin, ua), a_up)
+                    bound(tie_seps, cp)
+                got = solve_stage()
+                for n in idx:
+                    zs[n] = got[loc[n]]
+            return zs
+        jp = CW_LOOSEN and _in_region(la[0], lo[0])
+        for attempt in range(CW_LOOSEN_TRIES + 1):
+            try:
+                zs = solve_levels()
+                break
+            except _cw.SolveFailure as e:
+                if not jp or attempt == CW_LOOSEN_TRIES or not getattr(e, "level", None) or \
+                        not _cw_loosen(e.level, stage, couplings, ties, data):
+                    raise
         couplings = couplings + [(nu, ju, nl, jl, "ge", c_) for nu, ju, nl, jl, c_ in seps]
         if os.environ.get("BNE_CW_DUMP"):
             import pickle
@@ -5078,7 +5355,9 @@ class _Planner:
         na, ia, nb, ib, q, sin, ua = x
         pa, pb = chains[na][0][ia], chains[nb][0][ib]
         (nu, iu, pu), (nl, il, pl_) = ((na, ia, pa), (nb, ib, pb)) if a_up else ((nb, ib, pb), (na, ia, pa))
-        clear = CW_HEADROOM_M + roadsmod.deck_depth(roadsmod.geom_span([pu[1]])) + ROAD_LIFT
+        clear = _cw_headroom(self.frame, q) + roadsmod.deck_depth(roadsmod.geom_span([pu[1]])) + ROAD_LIFT
+        if _cw_tun(pl_):
+            clear = max(clear, CW_TUNNEL_CLEAR_M)
         wide = _cw_half(pa) + _cw_half(pb)
         run = min(CW_OVERLAP_MAX_M, wide / max(sin, 1e-3))
         st = CW_OVERLAP_STEP_M      # (between them the curve limits keep the deck smooth: fewer couplings)
@@ -5160,6 +5439,8 @@ class _Planner:
             np_ = Plan(p.xy, z, p.half, p.abut, p.cut, p.road_half)
             np_.rid, np_.max_wall, np_.bank = p.rid, p.max_wall, getattr(p, "bank", None)
             np_.rank = getattr(p, "rank", GRADE_RANK_NONE)
+            if CW_LINK_RANK and _is_link(sp) and np_.rank > GRADE_RANK_NONE + 1:
+                np_.rank -= 1           # (japan/profile: a link just under its class, road_rank's rule)
             np_.steep = getattr(p, "steep", False)
             plans[n] = (fid, np_)
 
@@ -6238,6 +6519,35 @@ class _Planner:
                 keep.append((line, half))
         return (got[0], keep) + tuple(got[2:])
 
+    def _xy_in_region(self, pt):
+        la, lo, _ = self.frame.enu_to_geodetic(np.array([float(pt[0])]), np.array([float(pt[1])]), 0.0)
+        return _in_region(np.asarray(la)[0], np.asarray(lo)[0])
+
+    def _straight(self, pt):
+        """_road_fids' straight at a crossing (japan/profile): BNE_DIP_STRAIGHT, in the region; else None."""
+        return np.asarray(pt, np.float64) if DIP_STRAIGHT and self._xy_in_region(pt) else None
+
+    def _deck_measured(self, parts, ground, classes, rails, z_at):
+        """(japan/profile) the height function of the deck of bridge parts (one chain) as its ends' ground has it
+        (crossings.measured_line), where that holds over every road and track under it; else None."""
+        if not _xs.MEASURED_ENDS or not self._xy_in_region(parts[0][0]):
+            return None
+        f = _xs.measured_line(parts, z_at)
+        if f is None:
+            return None
+        for lns, rail in ((ground, False), (rails, True)):
+            for g, cs in enumerate(roadsmod._crossings_by(parts, list(lns)) if len(lns) else ()):
+                for c in cs:
+                    p = np.asarray(c[2], np.float64)
+                    cls = None if rail else classes[g]
+                    if not rail and _xs.base_cls(cls) not in _xs.MAJOR:
+                        continue
+                    t = _xs.trusted_under(p, _xs.dir_at(lns[g], p), 8.0, z_at)
+                    t = float(z_at(p[None])[0]) if t is None else t
+                    if not _xs.measured_ok(float(f(p)[0]) - t, cls, rail):
+                        return None
+        return f
+
     def _xsolve_here(self, bridge):
         """_xsolve where the solver is on at the bridge's middle (XS_ON, or its region: _xs_here), else None (the rules
         as before): what the planning asks; _xsolve itself answers wherever it is asked."""
@@ -6373,12 +6683,16 @@ class _Planner:
         cap = xs.MAX_LIFT_FIXED_M if str(cls) in APPROACH_SKIP else min(xs.MAX_LIFT_M, APPROACH_MAX_LIFT)
         if fixed and not low_ground:
             cap = 0.0
+        if self._deck_measured([bridge], lines, classes, (), z_at) is not None:
+            under = roadsmod.deck_depth(roadsmod.geom_span([bridge])) + ROAD_LIFT
+            clear = np.array([xs.measured_clear(d - t, clear, under) for d, t in zip(deck, low)])
+            cap = 0.0
         lift, drops = xs.solve(deck, low, clear, xs.up_cost(cls), np.array(w_down), cap, np.array(drop_max))
         out = {"ends": ends, "raise": base - g_end + lift, "lift": lift, "top": base + lift,
                "reach": half_over + xs.UNDER_GAP_M,
                "cross": [(p, float(t - d)) for p, t, d in zip(pts, low, drops)]}
-        log.debug("grading: crossing solve %s (%.0f m, ends %s, trusted %s, clear %.1f, cost %.1f) over %s: lift %.1f, "
-                  "roads to %s", cls, L, np.round(g_end, 1), np.round(base, 1), clear, xs.up_cost(cls),
+        log.debug("grading: crossing solve %s (%.0f m, ends %s, trusted %s, clear %s, cost %.1f) over %s: lift %.1f, "
+                  "roads to %s", cls, L, np.round(g_end, 1), np.round(base, 1), np.round(clear, 1), xs.up_cost(cls),
                   [(classes[li], round(t, 1), round(w, 1)) for li, t, w in zip(cr_line, low, w_down)], lift,
                   [round(t, 1) for _p, t in out["cross"]])
         return out
@@ -7293,6 +7607,13 @@ class _Planner:
                 kept.append((np.asarray(b, np.float64)[:, :2], 4.0))
             others = kept
 
+        if _xs.MEASURED_ENDS and self._xy_in_region(xy):
+            cls_ = {id(gl_): cl_ for c in cs for gl_, _h, cl_ in c["ground"]}
+            on = np.flatnonzero(crossing)
+            if self._deck_measured([np.asarray(bridge)[:, :2]] + [np.asarray(b)[:, :2] for b in (chain or ())],
+                                   [lines[near[n]] for n in on], [cls_.get(id(lines[near[n]])) for n in on], rails,
+                                   z_at) is not None:
+                return None             # (its end is at its road's height already)
         best = None
         # (the road under's ground read beside the deck, as its own plan reads it: not on the coarse models, UNDER_DECK_ON)
         bhalf = None
@@ -7695,6 +8016,173 @@ class _Planner:
                     out.append((fid + TUNNEL_TAG + ("m0" if at_start else "m1"), mp))
         return out
 
+    def _mouth_ranks(self, mouths, secs):
+        """(CW_MOUTH_RANK) mouths' plans (_mouth_plans) of a carriageway's family road given its road's grade rank (a
+        link's one under its class: CW_LINK_RANK), in place, where the carriageways are solved."""
+        specs = {str(f): sp for f, sp, _xy, _z, _k in secs}
+        for fid, p in mouths:
+            sp = specs.get(str(fid).split(TUNNEL_TAG)[0])
+            if sp is None or _cw.family(getattr(sp, "cls", None) + ("_link" if _is_link(sp) else "")) is None:
+                continue
+            xy = np.asarray(p.xy, np.float64)
+            la, lo, _ = self.frame.enu_to_geodetic(xy[:1, 0], xy[:1, 1], 0.0)
+            if not _xs.on_at(float(np.asarray(la)[0]), float(np.asarray(lo)[0])):
+                continue
+            r = grade_rank(sp)
+            p.rank = r - 1 if CW_LINK_RANK and _is_link(sp) and r > GRADE_RANK_NONE + 1 else r
+
+    def _mouth_lids(self, secs, roads, portals=None):
+        """(fid, Plan) of the ground over a motorway or trunk family road's covered section between its portal and a
+        family road of roads ([(fid, Plan)]: the road stage's) crossing over it at a skew (roads.skew_portal_out's
+        crossings): along the tube from CW_MOUTH_LID_IN_M inside the portal to the crossing at that road's height beside
+        it, CW_MOUTH_LID_OVER_M over the tube's floor at least. Where the carriageways are solved (crossings.on_at). No
+        grade rank."""
+        import roadmesh
+        out = []
+        fam = None
+        for n, (fid, spec, xy, z, kind) in enumerate(secs):
+            if not kind or len(xy) < 2 or not roadsmod._family_spec(spec):
+                continue
+            xy = np.asarray(xy, np.float64)[:, :2]
+            z = np.asarray(z, np.float64)
+            la, lo, _ = self.frame.enu_to_geodetic(xy[:1, 0], xy[:1, 1], 0.0)
+            if not _xs.on_at(float(np.asarray(la)[0]), float(np.asarray(lo)[0])):
+                continue
+            if fam is None:         # (a family road's rank, its link's one under it)
+                low = GRADE_RANK_BUILT + 2 * JUNCTION_RANK["trunk"] - 1
+                fam = [(str(f).split(":")[0], np.asarray(p.xy, np.float64)[:, :2], np.asarray(p.z, np.float64),
+                        float(np.median(np.asarray(p.half if p.road_half is None else p.road_half, np.float64))))
+                       for f, p in roads if getattr(p, "rank", GRADE_RANK_NONE) >= low and len(p.xy) >= 2]
+            same = lambda m: 0 <= m < len(secs) and secs[m][0] == fid     # noqa: E731
+            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+            for at_start in (True, False):
+                endpoint = xy[0 if at_start else -1]
+                if portals is not None and portals.get((fid, tuple(np.round(endpoint, 3)))) is False:
+                    continue
+                nb = n - 1 if at_start else n + 1
+                if same(nb) and secs[nb][4] != 0:
+                    continue
+                best = None                     # (the nearest crossing: m inside the portal, its road)
+                for f, ln, lz, hw in fam:
+                    if f == str(fid).split(":")[0] or (ln.min(0) > xy.max(0)).any() or (ln.max(0) < xy.min(0)).any():
+                        continue
+                    for sc, sin in roadsmod._line_hits(xy, s, ln):
+                        d = sc if at_start else float(s[-1]) - sc
+                        if d <= roadsmod.SKEW_PORTAL_REACH_M and sin <= roadsmod.SKEW_PORTAL_SIN \
+                                and sin >= roadsmod.SKEW_PORTAL_MIN_SIN and (best is None or d < best[0]):
+                            best = (d, ln, lz)
+                if best is None or best[0] < CW_MOUTH_LID_IN_M + 2.0:
+                    continue
+                d, ln, lz = best
+                ss = np.linspace(CW_MOUTH_LID_IN_M, d, max(2, int(math.ceil((d - CW_MOUTH_LID_IN_M) / 2.0)) + 1))
+                at = ss if at_start else float(s[-1]) - ss
+                pxy = np.stack([dnp.interp(at, s, xy[:, 0]), dnp.interp(at, s, xy[:, 1])], 1)
+                pz = np.array([_line_z(ln, lz, q) for q in pxy])
+                if (pz < dnp.interp(at, s, z) + CW_MOUTH_LID_OVER_M).any():
+                    continue
+                if not at_start:
+                    pxy, pz = pxy[::-1], pz[::-1]
+                p = Plan(pxy, pz, spec.width / 2 + roadmesh.TUNNEL_SHOULDER + CW_MOUTH_LID_SIDE_M)
+                p.rank = GRADE_RANK_NONE
+                out.append((fid + TUNNEL_TAG + ("l0" if at_start else "l1"), p))
+        return out
+
+    def _mouth_outs(self, secs, portals=None):
+        """(fid, Plan) of the ground under a deck that runs on into a covered section's portal (CW_MOUTH_OUT): out of
+        the portal along the floor's line (its last MOUTH_PLAN_M, straight on at its grade), while each sample lies on
+        a deck that holds the portal and its ground stands no more than CW_MOUTH_OUT_UNDER_M under the line (where some
+        of it stands CW_MOUTH_OUT_OVER_M over the line: else none), a half width short of that run's end, and over a
+        half width on the deck at least; CW_MOUTH_OUT_DROP_M under the line past the portal. Where the carriageways are
+        solved (crossings.on_at). No grade rank (as _mouth_plans)."""
+        out = []
+        if self.elev is None:
+            return out
+        for n, (fid, spec, xy, z, kind) in enumerate(secs):
+            if not kind or len(xy) < 2:
+                continue
+            xy = np.asarray(xy, np.float64)[:, :2]
+            z = np.asarray(z, np.float64)
+            same = lambda m: 0 <= m < len(secs) and secs[m][0] == fid     # noqa: E731
+            s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+            if s[-1] < 1.0:
+                continue
+            hw = spec.width / 2 + shoulder(spec)
+            for at_start in (True, False):
+                end = xy[0 if at_start else -1]
+                if portals is not None and portals.get((fid, tuple(np.round(end, 3)))) is False:
+                    continue
+                nb = n - 1 if at_start else n + 1
+                if same(nb) and secs[nb][4] != 0:
+                    continue
+                d = min(MOUTH_PLAN_M, float(s[-1]))
+                at = d if at_start else float(s[-1]) - d
+                pin = np.array([dnp.interp(at, s, xy[:, 0]), dnp.interp(at, s, xy[:, 1])])
+                zin = float(dnp.interp(at, s, z))
+                zend = float(z[0 if at_start else -1])
+                u = end - pin
+                lu = float(dnp.hypot(u[0], u[1]))
+                if lu < 0.5:
+                    continue
+                u = u / lu
+                grade = (zend - zin) / lu
+                ss = np.arange(CW_MOUTH_OUT_STEP_M, CW_MOUTH_OUT_MAX_M + 1e-6, CW_MOUTH_OUT_STEP_M)
+                pts = end[None, :] + ss[:, None] * u[None, :]
+                zl = zend + grade * ss
+                allp = np.r_[end[None, :], pts]
+                la, lo, _ = self.frame.enu_to_geodetic(allp[:, 0], allp[:, 1], 0.0)
+                la, lo = np.asarray(la, np.float64), np.asarray(lo, np.float64)
+                if not _xs.on_at(la[0], lo[0]):
+                    continue
+                try:
+                    decks, _short = self._decks_in(self._cells_round(la, lo, 0.0))
+                except Exception as e:
+                    if type(e).__name__ == "Abandoned":
+                        raise
+                    continue
+                held = [(np.asarray(ln, np.float64)[:, :2], float(h)) for ln, h in decks.values()
+                        if len(ln) >= 2 and _seg_dist(np.asarray(ln, np.float64)[:, :2], end) <= float(h) + 1.0]
+                if not held:
+                    continue
+                on = np.zeros(len(pts), bool)
+                for ln, h in held:
+                    on |= np.array([_seg_dist(ln, q) <= h + 0.5 for q in pts])
+                g = np.asarray(self.elev(la[1:], lo[1:]), np.float64).ravel()
+                k = 0
+                while k < len(pts) and on[k] and np.isfinite(g[k]) and g[k] >= zl[k] - CW_MOUTH_OUT_UNDER_M:
+                    k += 1
+                # (the plan's end grades a half width on past it: it stops that much short of the run's, or it filled
+                # the slope down to the road under the deck, Joyama's underpass, 7 m)
+                over = k > 0 and bool(np.any(g[:k] > zl[:k] + CW_MOUTH_OUT_OVER_M))
+                k = int(np.searchsorted(ss, ss[k - 1] - hw, side="right")) if over else 0
+                # (... but over the mouth plan's own reach out of the portal at least, the deck's half width: that
+                # plan's end held the ground flush with the deck there, grass and rock through the road at both ends
+                # of Joyama's middle bridge, the valley under it. Lowered, not filled: it stood at the floor already)
+                cap = int(np.searchsorted(ss, hw, side="right"))
+                cap = int(np.argmin(on)) if not on[:cap].all() else cap
+                k = max(k, cap)
+                if k == 0:
+                    continue
+                pxy, pz = np.r_[end[None, :], pts[:k]], np.r_[zend, zl[:k] - CW_MOUTH_OUT_DROP_M]
+                if at_start:
+                    pxy, pz = pxy[::-1], pz[::-1]
+                mp = Plan(pxy, pz, hw)
+                mp.rank = GRADE_RANK_NONE
+                out.append((fid + TUNNEL_TAG + ("o0" if at_start else "o1"), mp))
+        return out
+
+    def _cw_ground_lines(self, feats):
+        """[(line (k, 2), half width)] of the carriageways (carriageways.family, not their links' tunnels or decks) of
+        feats on the ground."""
+        out = []
+        for i, sp in enumerate(roadsmod.road_specs(feats)):
+            if sp is None or _cw.family(sp.cls + ("_link" if _is_link(sp) else "")) is None:
+                continue
+            for r in roadsmod.ground_parts(feats, i):
+                r = np.asarray(r, np.float64)
+                e, n, _ = self.frame.geodetic_to_enu(r[:, 1], r[:, 0], 0.0)
+                out.append((np.stack([np.asarray(e, np.float64), np.asarray(n, np.float64)], axis=1), sp.width / 2))
+        return out
+
     def _open_tunnels(self, feats):
         """(fid, Plan) of the tunnels' open sections (roads.TUNNEL_OPEN_COVER): the ground graded to the road's floor
         (the lower hull of the ground), as the road is drawn (roads._tunnel_chunks): over a footbridge's hump in the
@@ -7808,7 +8296,16 @@ class _Planner:
         plans = [got[k] for k in sorted(got)]
         # (the pieces of one road a cell edge cut apart meet at one height too, WELD_ON; a side road starts at the
         # main's painted edge, not in its middle, TRIM_SIDE_MOUTHS_ON)
-        out = (plans, merge_plan_set(plans))
+        pack = merge_plan_set(plans)
+        if CW_LINK_RANK and keys and _cw_any():
+            # (japan/profile: where the carriageways are solved, a side road far above or below is not eased onto the
+            # road beside it: CW_RANK_HEIGHT_FADE_M; by the first cell's middle, every caller of these keys the same)
+            lo0, la0, lo1, la1 = (float(v) for v in mapcells.CellKey(*sorted(keys, key=str)[0]).bounds())
+            if CW_ON or _xs.on_at((la0 + la1) / 2, (lo0 + lo1) / 2):
+                pack.rank_height_fade = CW_RANK_HEIGHT_FADE_M
+                if ownsurface.ON:       # (a road passing beside a higher one keeps its own surface, ownsurface.py)
+                    pack.own = ownsurface.Field(plans)
+        out = (plans, pack)
         with self.lock:
             stages = self.__dict__.get("_road_stages", {})
             # (not while a cell's fetch failed: it is asked again; the roads' plans alone: a cell's road stage is its
@@ -8507,8 +9004,73 @@ def _deck_z_hook(frame, lines, fids=None):
     return out if any(o is not None for o in out) else None
 
 
+CW_TUNNEL_EASE_M = 40.0     # m in from a portal a tunnel's floor is eased onto the part it meets there (_tunnel_z_hook)
+
+
+def _tunnel_z_hook(frame, lines, fids=None):
+    """roads.TUNNEL_Z_HOOK (japan/profile, CW_TUNNELS): _deck_z_hook's heights for a tunnel part, each end eased onto
+    the height the part it meets there is given (a deck by DECK_Z_HOOK, a road by its plan): each part is answered by
+    the region of the cell holding its middle, and two regions' solves differ a little where they overlap (a deck 0.4 m
+    under the floor at Joyama's north portal). Eased by smoothstep over CW_TUNNEL_EASE_M (half the part at most)."""
+    got = _deck_z_hook(frame, lines, fids)
+    store = _ACTIVE_STORE
+    if got is None or store is None:
+        return got
+    out = []
+    for n, (ln, z) in enumerate(zip(lines, got)):
+        if z is None:
+            out.append(None)
+            continue
+        try:
+            z = _tunnel_ends_eased(store, frame, np.asarray(ln, np.float64)[:, :2], np.asarray(z, np.float64))
+        except Exception as e:      # (the region's own answer)
+            _caught(e)
+            log.debug("grading: tunnel ends: %s: %s", type(e).__name__, e)
+        out.append(z)
+    return out
+
+
+def _tunnel_ends_eased(store, frame, xy, z):
+    f64 = np.float64
+    if len(xy) < 2:
+        return z
+    s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+    run = min(CW_TUNNEL_EASE_M, s[-1] / 2)
+    if run <= 0:
+        return z
+    z = z.copy()
+    for e in (0, -1):
+        la, lo, _ = frame.enu_to_geodetic(xy[[e], 0], xy[[e], 1], 0.0)
+        la, lo = np.asarray(la, f64), np.asarray(lo, f64)
+        pl, _idx = store.planners_of(la, lo)[0]
+        pe, pn, _ = pl.frame.geodetic_to_enu(la, lo, 0.0)
+        p = np.array([float(np.asarray(pe)[0]), float(np.asarray(pn)[0])])
+        reg = pl._cw_region(mapcells.cell_of(float(la[0]), float(lo[0])))
+        if reg.get("failed"):
+            continue
+        best = None
+        for q in reg["parts"]:
+            if _cw_tun(q):
+                continue
+            d = min(float(dnp.hypot(*(q[1][0] - p))), float(dnp.hypot(*(q[1][-1] - p))))
+            if d <= _cw.COUPLE_M and (best is None or d < best[0]):
+                best = (d, q)
+        if best is None:
+            continue
+        zn = pl._cw_z_at(best[1][1], p[None], best[1][4])
+        if zn is None or not np.isfinite(zn[0]):
+            continue
+        zt = float(np.asarray(frame.geodetic_to_enu(la, lo, np.array([float(zn[0])]))[2], f64)[0])
+        d = zt - float(z[e])
+        u = np.clip(1.0 - (s if e == 0 else s[-1] - s) / run, 0.0, 1.0)
+        z += d * u * u * (3.0 - 2.0 * u)
+    return z
+
+
 if _cw_any():           # (in the solver's region only: _cw_z_at answers None elsewhere, the decks as before)
     roadsmod.DECK_Z_HOOK = _deck_z_hook
+    if CW_TUNNELS:      # (a tunnel's floor likewise, its ends eased onto the parts they meet)
+        roadsmod.TUNNEL_Z_HOOK = _tunnel_z_hook
 
 
 def cells_of_points(lat, lon):
@@ -9262,6 +9824,34 @@ def _walls_rays(walls, p, d, reach):
 
 
 def _grade_points_today(px, py, base, pack, lift, out, box=None):
+    """_grade_points_fade, where the plan set says so (pack.own, ownsurface.Field) with the lower roads' ease onto the
+    higher ones only at their mouths: graded without it, and again with it at the points it has a share at (over the whole
+    call's bounds: each point's height its own whatever others a call holds)."""
+    own = getattr(pack, "own", None)
+    if own is None:
+        return _grade_points_fade(px, py, base, pack, lift, out, box, RANK_SIDE_FADE_M)
+    w = own.weight(px, py)
+    if box is None:
+        box = (px.min(), py.min(), px.max(), py.max())
+    free = np.asarray(_grade_points_fade(px, py, base, pack, lift, out, box, ownsurface.FREE_FADE_M), np.float64)
+    take = w > 0.0
+    if not take.any():
+        return free
+    need = take.copy()
+    for c in (px, py):
+        if not np.isnan(c).all():
+            take[np.nanargmin(c)] = take[np.nanargmax(c)] = True
+    idx = np.flatnonzero(take)
+    eased = np.asarray(_grade_points_fade(px[idx], py[idx], base[idx], pack, lift, base[idx].copy(), box,
+                                          RANK_SIDE_FADE_M), np.float64)
+    res = free.copy()
+    sub = need[idx]
+    at = idx[sub]
+    res[at] = free[at] + w[at] * (eased[sub] - free[at])
+    return res
+
+
+def _grade_points_fade(px, py, base, pack, lift, out, box, fade):
     """grade_points without the vanilla slopes (gradebins.rs). box: the (x0, y0, x1, y1) the plans are chosen by (their
     boxes meeting it; default the points'): a call's subset graded as the whole call grades it."""
     import fast
@@ -9278,8 +9868,9 @@ def _grade_points_today(px, py, base, pack, lift, out, box=None):
             pack.lk, float(EXTRAP_M), float(lift), float(SLOPE_RUN), float(T_MIN), float(T_MAX), float(STEEP_RUN),
             float(STEEP_T_MIN), float(BLEND_R), float(BUCKET), float(WALL_CUT_M), float(WALL_T_M), float(WALL_FLAT_M),
             float(WALL_AHEAD_M), bool(SEP_ON), float(SEP_FROM_M), float(SEP_FULL_M), float(CORE_FADE_M),
-            float(SIDE_FADE_M), float(SHARP_STEP_M), float(YIELD_RAMP_M), float(RANK_SIDE_FADE_M),
-            float(RANK_HEIGHT_FADE_M), float(ABUT_UNDER_GRADE), np.ascontiguousarray(pack.abd, f64), keep,
+            float(SIDE_FADE_M), float(SHARP_STEP_M), float(YIELD_RAMP_M), float(fade),
+            float(getattr(pack, "rank_height_fade", RANK_HEIGHT_FADE_M)), float(ABUT_UNDER_GRADE),
+            np.ascontiguousarray(pack.abd, f64), keep,
             float(GRADE_BIN_M), getattr(pack, "width_delta", None))
     # every segment of the plans near the points: ends, end heights, reach (core half width + T_MAX)
     got = pack.near(x0, y0, x1, y1)
@@ -9299,8 +9890,8 @@ def _grade_points_today(px, py, base, pack, lift, out, box=None):
                                  float(STEEP_T_MIN), float(BLEND_R), float(BUCKET),
                                  float(WALL_CUT_M), float(WALL_T_M), float(WALL_FLAT_M), float(WALL_AHEAD_M),
                                  bool(SEP_ON), float(SEP_FROM_M), float(SEP_FULL_M), float(CORE_FADE_M),
-                                 float(SIDE_FADE_M), float(SHARP_STEP_M), float(YIELD_RAMP_M), float(RANK_SIDE_FADE_M),
-                                 float(RANK_HEIGHT_FADE_M), float(ABUT_UNDER_GRADE),
+                                 float(SIDE_FADE_M), float(SHARP_STEP_M), float(YIELD_RAMP_M), float(fade),
+                                 float(getattr(pack, "rank_height_fade", RANK_HEIGHT_FADE_M)), float(ABUT_UNDER_GRADE),
                                  np.ascontiguousarray(ABD, f64), delta)
 
 
@@ -10282,9 +10873,46 @@ def _is_link(spec):
     return bool(getattr(spec, "link", False))
 
 
-def _road_fids(i, lines, classes, gids, reach=XS_FLOOR_M, touch=3.0):
+def runs_clear_of(xy, half, roads):
+    """[(a, b)] the runs xy[a:b] (two points or more) of an open cut (xy (n, 2), half width) that keep clear of every
+    road [(line, half)] crossing it: the mapped tunnel under an embankment only 2-3 m high has no cover for a tube and
+    lay open, a trench 1.2 m deep across Route 3's lanes (33.8492 N 130.6795 E, 2026-12-20). Pure."""
+    xy = np.asarray(xy, np.float64)[:, :2]
+    keep = np.ones(len(xy), bool)
+    if len(xy) < 2:
+        return []
+    for (line, h), cr in zip(roads, roadsmod._crossings_by([xy], [r[0] for r in roads]) if len(roads) else ()):
+        if cr:
+            a, b = line[:-1, :2], line[1:, :2]
+            ab = b - a
+            ap = xy[:, None, :] - a[None]
+            t = np.clip((ap * ab).sum(2) / np.maximum((ab * ab).sum(1), 1e-12), 0.0, 1.0)
+            d = ap - t[:, :, None] * ab
+            near = np.min(dnp.hypot(d[..., 0], d[..., 1]), axis=1)
+            keep &= near > h + half + CW_OVER_OPEN_M
+    e = np.flatnonzero(np.diff(np.r_[False, keep, False].astype(np.int64)))
+    return [(int(a), int(b)) for a, b in zip(e[::2], e[1::2]) if b - a >= 2]
+
+
+DIP_STRAIGHT_COS = -0.5  # a road going on from another's end leaves it within 60 degrees of straight on
+
+
+def _leaving(line, p):
+    """The unit direction the polyline line leaves its end nearer p in, over its first 10 m or so. Pure."""
+    q = np.asarray(line, np.float64)[:, :2]
+    if dnp.hypot(*(q[-1] - p)) < dnp.hypot(*(q[0] - p)):
+        q = q[::-1]
+    s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(q, axis=0).T))]
+    u = q[min(int(np.searchsorted(s, 10.0)), len(q) - 1)] - q[0]
+    return u / max(float(dnp.hypot(*u)), 1e-9)
+
+
+def _road_fids(i, lines, classes, gids, reach=XS_FLOOR_M, touch=3.0, straight=None):
     """The feature ids of ground line i and of the lines continuing it within reach m (joined end to end, of its class:
-    a road split at junctions, a dual carriageway's halves meeting it). Pure."""
+    a road split at junctions, a dual carriageway's halves meeting it). straight, the crossing's point:
+    only those going on from its end away from there, not the ones turning off or back: a lane doubling back from the
+    riverside road up to the bridge over it was held at that road's dip, 4 m under its own bank at the bridge's end
+    (33.8521 N 130.6648 E, 2026-12-20). Pure."""
     base = lines[i]
     c0 = np.asarray(base, np.float64)[len(base) // 2]
     road, frontier = {i}, [i]
@@ -10297,6 +10925,11 @@ def _road_fids(i, lines, classes, gids, reach=XS_FLOOR_M, touch=3.0):
             d = np.minimum(dnp.hypot(*(ends[:, 0] - e).T), dnp.hypot(*(ends[:, 1] - e).T))
             for m in np.flatnonzero(d <= touch):
                 if m not in road and classes[m] == classes[i]:
+                    if straight is not None and (
+                            float((_leaving(lines[k], e) * _leaving(lines[m], e)).sum()) > DIP_STRAIGHT_COS
+                            or _seg_dist(np.asarray(lines[m], np.float64)[:, :2], straight)
+                            < float(dnp.hypot(*(e - straight))) - touch):
+                        continue
                     road.add(int(m))
                     frontier.append(int(m))
     return {gids[m][0] for m in road}
@@ -10308,6 +10941,14 @@ def _seg_dist(line, p):
     ab = b - a
     t = np.clip(((p - a) * ab).sum(1) / np.maximum((ab * ab).sum(1), 1e-12), 0.0, 1.0)
     return float(dnp.hypot(*(a + t[:, None] * ab - p).T).min())
+
+
+def _line_z(line, z, p):
+    """The height of the point of polyline line (heights z) nearest p. Pure."""
+    a, ab = line[:-1], line[1:] - line[:-1]
+    t = np.clip(((p - a) * ab).sum(1) / np.maximum((ab * ab).sum(1), 1e-12), 0.0, 1.0)
+    j = int(np.argmin(dnp.hypot(*(a + t[:, None] * ab - p).T)))
+    return float(z[j] + t[j] * (z[j + 1] - z[j]))
 
 
 def _never_raised(spec):

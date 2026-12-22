@@ -169,6 +169,62 @@ def trusted_over(end, u_out, z_at):
     return float(min(a, np.median(z[ok])))
 
 
+# (japan/profile) a short bridge's height as the bare-earth DTM has it (region()): its ends are the road's own surface at
+# its abutments, and the deck the line between them. The clearance rules guessed instead: Route 3's embankment rose 2.5 m
+# over each lane boxed through it, and a side road's bridge over a river 5.6 m over its own banks, to clear the bank's
+# lane that it meets at grade there (Onga, 33.8521 N 130.6648 E, the user 2026-12-20). BNE_MEASURED_ENDS=off: none
+MEASURED_ENDS = os.environ.get("BNE_MEASURED_ENDS", "on").lower() != "off"
+MEASURED_MAX_M = 160.0  # m between the ends at most: past it the deck may stand higher than the line between them ...
+MEASURED_NEAR_M = 30.0  # ... but this near an end
+MEASURED_LEVEL_M = 1.0  # m over a road under it: less is a junction at grade, not a separation
+MEASURED_HEADROOM_M = 2.5   # m a road under a measured deck is given at least (a car under a farm lane's box)
+MAJOR = ("motorway", "trunk", "primary", "secondary")
+MAJOR_SEP_M = 3.0       # m: a line less than this over one of those, or a railway, is no measurement of the deck
+
+
+def in_region(lat, lon):
+    """Is (lat, lon) in region() itself, whether the solver is on elsewhere too."""
+    r = region()
+    return r is not None and bool(r(float(lat), float(lon)))
+
+
+def measured_line(parts, z_at, tol=0.75):
+    """f(points (n, 2)) -> the height of the deck of bridge parts [(k, 2)] (one chain) there, between the ground z_at at
+    its free ends; None when it has fewer than two or they are over MEASURED_MAX_M apart. Pure given z_at."""
+    ends = np.array([np.asarray(p, np.float64)[e, :2] for p in parts for e in (0, -1)], np.float64).reshape(-1, 2)
+    if len(ends) < 2:
+        return None
+    d = ends[:, None, :] - ends[None, :, :]
+    near = dnp.hypot(d[..., 0], d[..., 1])
+    free = ends[(near <= tol).sum(1) == 1]
+    if len(free) < 2:
+        return None
+    d = free[:, None, :] - free[None, :, :]
+    if float(dnp.hypot(d[..., 0], d[..., 1]).max()) > MEASURED_MAX_M:
+        return None
+    z = np.asarray(z_at(free), np.float64).reshape(-1)
+    if not np.isfinite(z).all():
+        return None
+
+    def at(pts):
+        q = np.asarray(pts, np.float64).reshape(-1, 2)
+        r = q[:, None, :] - free[None, :, :]
+        w = 1.0 / np.maximum(dnp.hypot(r[..., 0], r[..., 1]), 0.01)
+        return (w * z).sum(1) / w.sum(1)
+    return at
+
+
+def measured_ok(sep, cls=None, rail=False):
+    """Can a deck sep m over a road of class cls (or a railway) stand as measured?"""
+    return sep >= MAJOR_SEP_M if rail or base_cls(cls) in MAJOR else True
+
+
+def measured_clear(sep, clear, depth):
+    """m of separation a road under a measured deck sep m over it is given: what it has, at least MEASURED_HEADROOM_M
+    under depth m of deck, at most clear; a junction at grade none."""
+    return sep if sep < MEASURED_LEVEL_M else min(clear, max(sep, depth + MEASURED_HEADROOM_M))
+
+
 def end_dirs(line):
     """Unit directions out of a polyline's first and last points (away from it), over its first / last ~10 m."""
     line = np.asarray(line, np.float64)[:, :2]
