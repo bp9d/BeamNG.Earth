@@ -716,7 +716,9 @@ class MapCreditsHelloTest(test_server.ServerHarness):
         flanders = imagery.SOURCES["flanders"]
         self.assertNotIn(flanders.attribution, [c[0] for c in ground], "the ground's chain has no regional source")
         m = self.hello_msg()
-        self.assertEqual(m["imageryCredits"], ground, "no map tiles: the ground's chain")
+        import maptiles
+        more = maptiles.map_credits()       # (GSI's standard map over Japan, where the japan/ folder is)
+        self.assertEqual(m["imageryCredits"], ground + more, "no map tiles: the ground's chain")
         net = netfetch.Fetcher(offline=True)
         mim = imagery.Imagery(os.path.join(self.tmp.name, "cache", "imagery"), ["flanders", "bngs2", "eox2016"],
                               fetcher=net)
@@ -727,7 +729,7 @@ class MapCreditsHelloTest(test_server.ServerHarness):
         self.assertIn(flanders.attribution, got, "the map's regional source is credited")
         s_, w_, n_, e_ = flanders.bounds
         self.assertEqual(got[flanders.attribution], [w_, s_, e_, n_], "with its box")
-        self.assertEqual(m["imageryCredits"], mim.credits_by_area())
+        self.assertEqual(m["imageryCredits"], mim.credits_by_area() + more)
         self.assertEqual(m["attribution"], line, "the ground's credit line unchanged")
         self.assertNotIn(flanders.attribution, m["attribution"])
 
