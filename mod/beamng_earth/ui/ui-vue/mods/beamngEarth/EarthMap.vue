@@ -752,8 +752,12 @@ const attributionText = computed(() => {
   const cba = state.value.creditsByArea
   if (cba) {                                // only the imagery sources the view shows (the server's areas)
     const v = view.value
-    const list = sat ? toArray(cba.imagery).map(c => (Array.isArray(c) ? c : toArray(c))) : []
-    parts.push(mm.creditsFor(list, cba.other || "", mm.viewBox(v.lat, v.lon, v.z, w.value, h.value, 0)))
+    const box = mm.viewBox(v.lat, v.lon, v.z, w.value, h.value, 0)
+    // (entries marked "map": the map layer's own sources, server maptiles.map_credits - GSI's map over Japan)
+    const all = toArray(cba.imagery).map(c => (Array.isArray(c) ? c : toArray(c)))
+    const list = sat ? all.filter(c => c[5] !== "map") : []
+    if (!sat) parts.push(mm.mapAreaCredits(all.filter(c => c[5] === "map"), box))
+    parts.push(mm.creditsFor(list, cba.other || "", box))
   } else if (sat) {
     const a = state.value.attribution || ""
     parts.push(a.startsWith("Imagery") ? "Map " + a.charAt(0).toLowerCase() + a.slice(1) : a)

@@ -22,6 +22,9 @@ native to z14 (checked 2026-10-16: terrain-light answers above but only scaled u
 are overzoomed above like the imagery. They are fetched like imagery tiles (Imagery.raw: the same netfetch host
 limits, disk cache and 404 markers), never prefetched. No Google / Esri / OSM tile servers.
 
+Over Japan (japan/gsimap.py, when the japan/ folder is there: japanmods.gsimap): "sat" from GSI's seamless photo and
+"map" from GSI's standard map, both native to z18, on the tiles gsimap.covers; everywhere else as above.
+
 As files (TileFiles, the map_tiles message): the game's UI browser cancels every http request, so the server
 writes each tile into the game's temp folder (tile_path) and says so (map_tiles_ready) tile by tile, building
 FILE_WORKERS at a time; each request replaces the queue (the newest view first; tiles the map no longer asks
@@ -50,6 +53,7 @@ import numpy as np
 from PIL import Image
 
 import imagery as imagerymod
+import japanmods
 import staging
 
 log = logging.getLogger("earthd.maptiles")
@@ -129,6 +133,26 @@ LAYER_SOURCES = {
 # the usual trick for a dark map without a dark-themed tile set of its own (checked, 2026-10-27: a colour-inverted
 # terrain-light tile over the Alps keeps the relief, the user wanted mountains to still show, not a flat dark colour).
 LAYERS = {"sat": "jpg", "map": "jpg", "labels": "png"}     # layer id -> file extension
+_GSI_STD = []                   # [imagery.Source of GSI's standard map] once made
+
+
+def _japan(z, x, y):
+    """gsimap where tile (z, x, y) is one of GSI's (in Japan, deep enough), else None: elsewhere nothing changes."""
+    jp = japanmods.gsimap()
+    return jp if jp is not None and jp.covers(z, x, y) else None
+
+
+def _gsi_std(jp):
+    if not _GSI_STD:
+        _GSI_STD.append(imagerymod.Source(jp.STD_NAME, jp.STD_URL, jp.STD_MAX_Z, jp.STD_CREDIT))
+    return _GSI_STD[0]
+
+
+def map_credits():
+    """[[credit, w, s, e, n, "map"]] of the map layer's sources besides EOX (GSI's standard map over Japan), for the
+    world map's credits by area (the "map" mark: shown with the map layer, not the photos); [] without them."""
+    jp = japanmods.gsimap()
+    return [[jp.STD_CREDIT] + jp.credit_box() + ["map"]] if jp is not None else []
 
 
 def tile_path(root, layer, z, x, y):
@@ -450,6 +474,61 @@ def sweep_sat(root, before, gap_s=PRUNE_GAP_S, sleep=time.sleep, digest=None):
     return n
 
 
+# The Japanese tiles' marker (japan/gsimap.py): the gsimap.VERSION they were built for. Older (no marker: built before
+# GSI's tiles were used over Japan), the "sat" (and stand-in) and "map" files of tiles gsimap.covers are deleted once.
+JAPAN_FILE = ".japan"
+
+
+def sweep_japan(root, before, jp=None, gap_s=PRUNE_GAP_S, sleep=time.sleep):
+    """The "sat", PROV_DIR and "map" tile files of Japan (jp.covers, from jp.MIN_Z) under root last written before
+    `before` (unix s) deleted, a file at a time gap_s apart, when root's JAPAN_FILE is not jp.VERSION; then it is.
+    jp: japanmods.gsimap() when None; nothing without it (the files stay: every tile is built the same then). The
+    number deleted. Folders and files are entered as sweep_sat's (_sat_tiles_paths: never through a link)."""
+    jp = jp if jp is not None else japanmods.gsimap()
+    if jp is None or _is_link(root) or not os.path.isdir(root):
+        return 0
+    marker = os.path.join(root, JAPAN_FILE)
+    if _marker_format(marker) == jp.VERSION:
+        return 0
+    n = 0
+    for sub in ("", PROV_DIR, "map"):
+        top = os.path.join(root, sub) if sub else root
+
+        def visit(path, st, _fd, top=top):
+            nonlocal n
+            if st.st_mtime >= before:
+                return
+            try:
+                rel = os.path.relpath(path, top).replace(os.sep, "/").split("/")
+                z, x, y = int(rel[0]), int(rel[1]), int(rel[2].split(".", 1)[0])
+            except (ValueError, IndexError):
+                return
+            if z < jp.MIN_Z or not jp.covers(z, x, y):
+                return
+            try:
+                os.remove(path)
+                n += 1
+            except OSError:
+                return
+            if gap_s:
+                sleep(gap_s)
+        if sub and (_is_link(top) or not os.path.isdir(top)):
+            continue
+        try:
+            _sat_tiles_paths(top, visit)
+        except OSError as e:
+            log.debug("map tiles Japan sweep: %s", e)
+            return n
+    try:
+        tmp = f"{marker}.{threading.get_ident()}.tmp"
+        with open(tmp, "w") as f:
+            f.write(str(jp.VERSION))
+        os.replace(tmp, marker)
+    except OSError as e:
+        log.debug("map tiles Japan marker: %s", e)
+    return n
+
+
 class BadTile(ValueError):
     pass
 
@@ -556,6 +635,15 @@ class MapTiles:
         z, x, y = check_tile(z, x, y)
         err = None
         final, until = True, None
+        jp = _japan(z, x, y)
+        if jp is not None and z >= jp.PHOTO_MIN_Z:
+            try:
+                r = self._gsi_photo(jp, z, x, y)
+            except imagerymod.ImageryError as e:    # the next sources stand in, built again later
+                err, final = e, False
+            else:
+                if r is not None:
+                    return r
         lat = imagerymod.tile_lat(z, y + 0.5)
         acc = hole = name = None            # (a pack tile's "no data" texels filled from the next sources)
         for src in self.order(z):
@@ -604,6 +692,20 @@ class MapTiles:
             raise err
         return None
 
+    def _gsi_photo(self, jp, z, x, y):
+        """tile()'s answer from GSI's seamless photo (the chain's own source: its disk cache), its parent's scaled up
+        where the deepest zoom has none (GSI's z18 is the cities'); None where neither has a photo."""
+        src = imagerymod.SOURCES.get(jp.PHOTO_SOURCE)
+        if src is None:
+            return None
+        top = min(z, src.max_zoom)
+        for sz in range(top, max(jp.PHOTO_MIN_Z, top - 1) - 1, -1):
+            dz = z - sz
+            data = self.imagery.raw(src, sz, x >> dz, y >> dz, self.kind)
+            if data is not None:
+                return layer_image(data, "sat", dz, x, y), src.name, True, None
+        return None
+
     def _lazy_state(self, key):
         """A lazy source tile's (state, until): imagery.lazy_tile_state; (None, None) for an imagery without it."""
         state = getattr(self.imagery, "lazy_tile_state", None)
@@ -617,6 +719,12 @@ class MapTiles:
         if layer == "sat":
             r = self.tile(z, x, y)
             return (r[0], r[2], r[3]) if r is not None else None
+        if layer == "map":
+            jp = _japan(z, x, y)
+            if jp is not None and z >= jp.MAP_MIN_Z:
+                data = self.imagery.raw(_gsi_std(jp), z, x, y, self.kind)     # (a failure: asked again later)
+                if data is not None:
+                    return layer_image(data, layer, 0, x, y), True, None
         src = LAYER_SOURCES[layer]
         sz = min(z, src.max_zoom)
         dz = z - sz
@@ -791,6 +899,9 @@ class TileFiles:
                 if k:
                     log.info("map tiles: %d files of an older format or imagery chain removed (built again when shown)",
                              k)
+                k = sweep_japan(self.root, self.started)
+                if k:
+                    log.info("map tiles: %d files of Japan removed (GSI's tiles there now)", k)
                 k = prune(self.root)
                 if k:
                     log.info("map tiles: %d old files removed (at most %d kept)", k, MAX_FILES)

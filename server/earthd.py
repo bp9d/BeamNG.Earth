@@ -11145,7 +11145,7 @@ class Connection:
                 # (from the map's own chain, map_imagery: with the generated ground on the ground's is Sentinel-2 alone
                 # while the map draws the whole chain; Codex r1 finding 6 on #1613. "attribution": the ground's.)
                 im = self.s.map_tiles.imagery if self.s.map_tiles is not None else self.s.imagery
-                m["imageryCredits"] = im.credits_by_area()
+                m["imageryCredits"] = im.credits_by_area() + maptilesmod.map_credits()
                 m["otherCredits"] = self.s.attribution_rest()
             if msg.get("waterguard") == WATERGUARD_VERSION:
                 m["waterguard"] = WATERGUARD_VERSION
