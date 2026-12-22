@@ -30,6 +30,30 @@ class BesideTest(unittest.TestCase):
         self.assertIsNone(jproads.beside(self.NB, across))
 
 
+class MotorwayWidthTest(unittest.TestCase):
+    def test_the_ordinances_widths(self):
+        self.assertAlmostEqual(jproads.motorway_width(2, False, True), 9.0)        # an urban expressway's viaduct
+        self.assertAlmostEqual(jproads.motorway_width(2, False, False), 10.75)
+        self.assertAlmostEqual(jproads.motorway_width(1, True, True), 6.5)
+
+    def test_only_wide_one_way_motorways(self):
+        from collections import namedtuple
+        from unittest import mock
+        import roads
+        Sp = namedtuple("Sp", "cls oneway lanes link width")
+        specs = [Sp("motorway", True, 2, False, 14.0), Sp("motorway", True, 2, False, 8.3), Sp("trunk", True, 2, False, 14.0),
+                 Sp("motorway", False, 2, False, 14.0), Sp("motorway", True, 1, True, 8.3), None,
+                 Sp("motorway", True, 5, True, 27.5)]
+        with mock.patch.object(roads, "tag_level_ranges", lambda f, i: [(0.0, 1.0, "bridge")]), \
+                mock.patch.object(jproads, "_in_japan", lambda f: True):
+            got = jproads.motorway_widths(None, specs)
+        with mock.patch.object(jproads, "_in_japan", lambda f: False):
+            self.assertIs(jproads.motorway_widths(None, specs), specs)      # (elsewhere as upstream)
+        self.assertEqual([s_ and s_.width for s_ in got], [9.0, 8.3, 14.0, 14.0, 6.5, None, 10.0])
+        self.assertEqual(got[6].lanes, 2)             # (a toll plaza's booths on a ramp's bridge)
+        self.assertIs(got[1], specs[1])
+
+
 class JunctionTest(unittest.TestCase):
     def test_inside_share(self):
         sq = np.array([[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]])

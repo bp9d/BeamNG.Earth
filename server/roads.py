@@ -3025,6 +3025,19 @@ def _jp_widths(feats, k, got):
     return fix[1]
 
 
+def _jp_motorways(feats, specs):
+    """The decks' and tunnels' specs with Japan's motorway widths, as the ground roads' (japan/jproads.py)."""
+    import japanmods
+    jr = japanmods.jproads()
+    if jr is None:
+        return specs
+    try:
+        return jr.motorway_widths(feats, specs)
+    except Exception as ex:
+        log.warning("jproads: motorways: %s: %s", type(ex).__name__, ex)
+        return specs
+
+
 def road_towns(feats, urban_fn=None, left_hand=False):
     """Per feature: whether the land cover puts the road in town, road_specs' urban as its town test made it before
     the drawing's overrides (a mapped ring's way, a divided primary built up on one side only, a rural connector; and
@@ -5075,7 +5088,8 @@ def _bridge_specs(feats, want="bridge", ground_fallback=None):
                                    _spec_prm())
     out = _specs_of(d, inp, _marking_states(feats))
     import germanroads          # (Germany's surveyed widths on decks and in tunnels too: a 6.5 m Kreisstraße's
-    return germanroads.adjust_specs(feats, out)     # bridge stayed at its class's 8 m, stepping at both ends)
+    return _jp_motorways(feats, germanroads.adjust_specs(feats, out))   # bridge stayed at its class's 8 m, stepping
+    # at both ends)
 
 
 def _has_kind(lv, elig, want, n):

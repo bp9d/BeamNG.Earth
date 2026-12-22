@@ -16,12 +16,25 @@ within DUAL_ANGLE_DEG, DUAL_GAP_M apart, over DUAL_SHARE of the shorter one. Its
 its lanes again (roads.carriageway), capped (roads.dual_cap) against such true partners only.
 """
 import math
+import os
 
 import numpy as np
 
-VERSION = 2                     # (mapdata.versions()' "jproads")
+VERSION = 3                     # (mapdata.versions()' "jproads")
 MIN_LANE_W = 2.6                # m a lane under which a capped piece is re-measured
 STEP_M = 4.0
+# A motorway's one-way carriageway no wider than Japan builds them (the Road Structure Ordinance: 3.5 m a lane, the
+# shoulders 2.5 + 1.25 m, an urban expressway's 1.25 + 0.75 m). Upstream's 14 m for two lanes is a US interstate's; capped
+# where the other carriageway is near in the same map cell only, the expressway by Fukuoka's dome (33.5958 N 130.3590 E,
+# the user 2026-12-22) kept it on one side and stood 3 m into the other side's lanes. A road's own numbers decide here, so
+# every cell gives it one width.
+MOTORWAY_ON = os.environ.get("BNE_JP_MOTORWAY_W", "on") != "off"
+LANE_W = 3.5
+SHOULDERS_W = 3.75              # m, both together
+SHOULDERS_BRIDGE_W = 2.0        # ... of a road with a viaduct on it
+SHOULDERS_RAMP_W = 3.0          # ... of a ramp
+RAMP_LANES = 2                  # a ramp's lanes on a bridge at most: more are its toll plaza's booths, mapped on the ramp's
+                                # whole length (Kurosaki, 33.8673 N 130.7655 E: five, 20 m between two decks 20 m apart)
 END_T = 0.02                    # a nearest point within this share of a segment's ends of the partner's ends: an end
 
 
@@ -51,6 +64,34 @@ def _samples(xy):
     d = np.diff(xy, axis=0)[k]
     n = np.hypot(*d.T)
     return p, d / np.where(n > 0, n, 1.0)[:, None]
+
+
+def motorway_width(lanes, link, bridge):
+    """The widest (m) a one-way carriageway of a motorway or its ramp with this many lanes is drawn. Pure."""
+    return LANE_W * float(lanes) + (SHOULDERS_RAMP_W if link else SHOULDERS_BRIDGE_W if bridge else SHOULDERS_W)
+
+
+def motorway_widths(feats, specs):
+    """specs with the one-way motorways and their ramps no wider than motorway_width, a new list where one changed. A
+    bridge by the map's own tag: the final ranges need the specs of the cells round this one, still being made here."""
+    if not MOTORWAY_ON or not _in_japan(feats):
+        return specs
+    import roads as roadsmod
+    out = None
+    for i, sp in enumerate(specs):
+        if sp is None or sp.cls != "motorway" or not sp.oneway or not sp.lanes:
+            continue
+        n = min(sp.lanes, RAMP_LANES) if sp.link else sp.lanes
+        if float(sp.width) <= motorway_width(n, sp.link, True) + 0.05:
+            continue
+        bridge = any(r[2] == "bridge" for r in roadsmod.tag_level_ranges(feats, i))
+        n = n if bridge else sp.lanes
+        w = motorway_width(n, sp.link, bridge)
+        if float(sp.width) > w + 0.05:
+            if out is None:
+                out = list(specs)
+            out[i] = sp._replace(width=w, lanes=n)
+    return specs if out is None else out
 
 
 def beside(a, b, gap=(4.0, 45.0), share=0.6, cos_par=math.cos(math.radians(25.0))):
@@ -89,7 +130,7 @@ def fix(feats, specs):
     median or sidewalks (junction_pieces), a new list where one changed."""
     if feats is None or not len(specs) or not _in_japan(feats):
         return specs
-    return junction_pieces(feats, _fix_widths(feats, specs))
+    return junction_pieces(feats, motorway_widths(feats, _fix_widths(feats, specs)))
 
 
 def _junction_polys(feats):
