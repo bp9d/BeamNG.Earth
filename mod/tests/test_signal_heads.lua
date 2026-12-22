@@ -67,7 +67,8 @@ T.check(#made == 3 and made[3].asset == N.SIGNAL_SHAPE_JP, "Japan's flag uses Ja
 T.check(trees.suppress('jp_signal', 8, -10) and refreshed.jp_signal, "Japan's static signal suppressed there")
 local fe = FS.fileExists
 FS.fileExists = function(self, p) if p == N.SIGNAL_SHAPE_JP then return false end return fe(self, p) end
+apply(false)            -- (another head there: an unchanged one is reused, whatever its file)
 apply(true, 2)
-T.check(#made == 4 and made[4].asset == shape.LEFT .. '.dae', "without Japan's shape: the reflected stock head")
+T.check(#made == 5 and made[5].asset == shape.LEFT .. '.dae', "without Japan's shape: the reflected stock head")
 FS.fileExists = fe
 T.done('test_signal_heads')
