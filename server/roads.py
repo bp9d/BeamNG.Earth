@@ -3000,7 +3000,29 @@ def _road_specs_kept(feats, urban_fn=None, widths=None, left_hand=False):
             got = memo.setdefault(k, got)
             if towns is not None and len(towns) == len(feats):
                 memo.setdefault(tk, towns)
-    return got
+    return _jp_widths(feats, k, got)
+
+
+def _jp_widths(feats, k, got):
+    """The remembered specs list got with Japan's one-way pieces upstream capped against their own continuation back at
+    their width (japan/jproads.py, with the japan/ provider): a list of its own, worked out once per got and the same
+    one each time (_spec_widths and _spec_mask remember by the list), got itself where nothing changes."""
+    import japanmods
+    jr = japanmods.jproads()
+    if jr is None:
+        return got
+    memo = feats.__dict__.setdefault("_jp_widths", {})
+    fix = memo.get(k)
+    if fix is None or fix[0] is not got:
+        fixed = got
+        try:
+            fixed = jr.fix(feats, list(got))
+        except Exception as ex:
+            log.warning("jproads: %s: %s", type(ex).__name__, ex)
+        if len(fixed) == len(got) and all(a is b for a, b in zip(fixed, got)):
+            fixed = got
+        fix = memo[k] = (got, fixed)
+    return fix[1]
 
 
 def road_towns(feats, urban_fn=None, left_hand=False):

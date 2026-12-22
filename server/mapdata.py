@@ -86,6 +86,7 @@ import rangeread
 import revisit
 import revisitpack
 import levelways
+import japanmods
 import roadsmooth
 import staging
 import xproc
@@ -231,6 +232,7 @@ CREDIT_LINES = {
                       "processed by ESA WorldCover consortium",
     "meta-wri-chm": "Canopy height: Meta & WRI",
     "lidarbc-chm": "Canopy height: LidarBC (OGL-BC), Meta & WRI",
+    "plateau": "Project PLATEAU (MLIT Japan)",
 }
 THEME_OF = {name: spec["theme"] for name, spec in overture.LAYERS.items()}
 
@@ -821,6 +823,9 @@ class MapData:
         vers["osm_tags"] = self.osm_tags_build()
         switches = [levelways.ON, lanesections.ON, roadsmooth.ON, roadsmooth.G2_ON, roadsmooth.RAIL_ON,
                     roadsmooth.SWITCH_PIN_ON, railtags.LANES_ON]
+        jt = japanmods.plateau_tran()
+        if jt is not None:                      # (with PLATEAU's road areas converted only: every other key as before)
+            switches.append(("plateau_tran", jt.VERSION_KEY, jt.VERSION))
         try:
             return roadlayercache.key(revisit.code_key(), stamp, vers.get("rail_tags", "-"), vers.get("lane_tags", "-"),
                                       switches, vers["osm_tags"]), vers
@@ -1114,6 +1119,15 @@ class MapData:
             v["street_edges"] = europewalks.VERSION
         if levelways.ON:
             v["levelways"] = levelways.VERSION
+        pl = japanmods.plateau_layer()
+        if pl is not None:                      # (PLATEAU's buildings, the japan/ folder: keyed only while present)
+            v["plateau"] = [pl.VERSION, pl.rules_key()] if hasattr(pl, "rules_key") else pl.VERSION
+        jt = japanmods.plateau_tran()
+        if jt is not None:                      # (PLATEAU's road areas: the lane counts they gave)
+            v["plateau_tran"] = [jt.VERSION_KEY, jt.VERSION]
+        jr = japanmods.jproads()
+        if jr is not None:                      # (Japan's one-way pieces' widths: jproads.py)
+            v["jproads"] = jr.VERSION
         if not osmml.ON:                        # (every machine-learned outline kept: keyed only while off)
             v["osm_over_ml"] = False
         v["dem"] = dem_identity()               # (the elevation the plans, facts and tiles are made on: pinned per release)
@@ -1280,6 +1294,9 @@ class MapData:
         read yet: read on a thread of its own, the next ask has it): only that entry of the file is read (np.load is
         lazy per array), and remembered per file (credits.feature_ids asks every second, from the event loop). Never
         fetches."""
+        pl = japanmods.plateau_layer() if layer == "buildings" else None
+        if pl is not None and pl.has_data(_key(key)):
+            return pl.PROVENANCE        # (a cell with PLATEAU data: its buildings replace Overture's it covers)
         path = self.path(_key(key), layer)
         memo = self.__dict__.setdefault("_prov_memo", {})
         if path in memo:
@@ -2101,6 +2118,9 @@ class MapData:
                     self._lanes(key, layer, f, **({"built": vers["lane_tags"]} if "lane_tags" in vers else {}))
                 if made and layer == "roads":
                     f = levelways.promote(f, frame)         # (a street mapped as a footway over a level crossing: a road)
+                    jt = japanmods.plateau_tran()
+                    if jt is not None:                      # (Japan's lane counts from PLATEAU's road areas: plateau_tran.py)
+                        f = jt.apply(key, f)
                     # (a merged highway's own lane sections as their own pieces, before the bends are rounded:
                     # lanesections.py, from PR #880)
                     ctx, bad = [], []
@@ -2125,6 +2145,15 @@ class MapData:
                     f = mapgeom.drop_huge(f, BUILDING_MAX_M2)
                     # (OpenStreetMap over machine-learned outlines where OSM maps the cell's buildings: osmml.py)
                     f = osmml.apply(f, _key(key))
+                    pl = japanmods.plateau_layer()
+                    if pl is not None:          # (PLATEAU's footprints where the japan/ folder has them)
+                        f = pl.load_and_merge_plateau_buildings(key, f, frame)
+                        if f.__dict__.get("_plateau"):
+                            prov = pl.PROVENANCE
+                if layer == "building_parts":
+                    pl = japanmods.plateau_layer()
+                    if pl is not None and hasattr(pl, "merge_plateau_parts"):   # (PLATEAU's stepped buildings)
+                        f = pl.merge_plateau_parts(key, f, frame)
                 if fallback or not osm_ok or (layer == "roads" and (revisit.thread_faults() != read_faults
                                                                     or revisit.thread_lidar_faults() != read_lidar
                                                                     or rd.until is not None)):
