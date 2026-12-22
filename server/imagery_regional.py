@@ -142,3 +142,7 @@ REGIONAL = {
                 "GEO_Imagery_Data_Service_2018to2022/ImageServer/exportImage?" + ARCGIS_EXPORT,
                 "Ontario GEO imagery (Open Government Licence - Ontario)", (41.7, -95.2, 56.9, -74.3), "export", False),
 }
+
+# name: the deepest zoom of an "xyz" source, where deeper than 17 (the default): GSI's seamless photo serves z18 over
+# Japan's cities
+MAX_ZOOM = {"japan": 18}

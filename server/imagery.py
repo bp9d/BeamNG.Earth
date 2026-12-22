@@ -282,7 +282,8 @@ REGIONAL_XYZ_MIN_ZOOM = 16
 UNAVAILABLE_RETRY_S = 3600.0
 for _n, (_url, _attr, _bounds, _kind, _leaf) in imagery_regional.REGIONAL.items():
     if _kind == "xyz":          # a tile cache: also on the nearer far rings (REGIONAL_XYZ_MIN_ZOOM+)
-        SOURCES[_n] = Source(_n, _url, 17, _attr, probe_zooms=(12,), min_zoom=REGIONAL_XYZ_MIN_ZOOM, bounds=_bounds,
+        SOURCES[_n] = Source(_n, _url, imagery_regional.MAX_ZOOM.get(_n, 17), _attr, probe_zooms=(12,),
+                             min_zoom=REGIONAL_XYZ_MIN_ZOOM, bounds=_bounds,
                              leaf_off=_leaf)
     else:                       # a WMS / ArcGIS export: one 1024 px image per z15 parent, ahead of the player
         SOURCES[_n] = Source(_n, _url, 17, _attr, min_zoom=17, export=2, lazy=True, bounds=_bounds, nodata="white",
