@@ -647,7 +647,8 @@ UNDER_ANY_ON = os.environ.get("BNE_UNDERPASS_ANY", "on") != "off"
 import crossings as _xs
 import structures as _st
 import carriageways as _cw
-CW_ON = _xs.ON and os.environ.get("BNE_CARRIAGEWAYS", "on") != "off"          # carriageways.py: a motorway's roads and decks as one profile (with BNE_INTERCHANGE)
+CW_SWITCH = os.environ.get("BNE_CARRIAGEWAYS", "on") != "off"
+CW_ON = _xs.ON and CW_SWITCH            # carriageways.py: a motorway's roads and decks as one profile (with BNE_INTERCHANGE)
 CW_MAX_M = 8000.0       # m: a carriageway chain is cut here (a branch point or a loose end comes long before)
 CW_HEADROOM_M = roadsmod.MIN_BRIDGE_HEADROOM_M + roadsmod.BRIDGE_HEADROOM_MARGIN_M   # m of headroom the carriageways
                         # keep over one another, the roads and the tracks under them (+ the deck's depth): the decks' own
@@ -725,6 +726,33 @@ CW_UNDER_M = 10.0       # m from a deck's line the ground under it is not truste
 CW_MARGIN_M = 1200.0    # m past its home cell a cluster's chains reach (the farthest barely move the cell's)
 CW_CLUSTER_M = 30000.0  # m of carriageways solved together at most (the far ones barely move the near)
 XS_ON = _xs.ON
+
+
+def _xs_any():
+    """Is the interchange solver on anywhere: everywhere (XS_ON), or in its region (crossings.region: Japan's GSI DTM)?
+    The cheap gate; where in a region, _xs_here decides per bridge."""
+    return XS_ON or _xs.region() is not None
+
+
+def _cw_any():
+    """The same for the carriageways (CW_ON, or CW_SWITCH in the solver's region); _cw_z_here decides per line."""
+    return CW_ON or (CW_SWITCH and _xs.region() is not None)
+
+
+def _xs_here(frame, pt):
+    """Is the interchange solver on at the frame ENU point pt (XS_ON, or crossings.on_at its place)? A pure function of
+    the place: every cell and process the same."""
+    if XS_ON:
+        return True
+    if _xs.region() is None:
+        return False
+    la, lo, _ = frame.enu_to_geodetic(np.array([float(pt[0])]), np.array([float(pt[1])]), 0.0)
+    return _xs.on_at(float(np.asarray(la)[0]), float(np.asarray(lo)[0]))
+
+
+def _cw_here(frame, pt):
+    """CW_ON, or the carriageways in the solver's region at the frame ENU point pt."""
+    return CW_ON or (CW_SWITCH and _xs_here(frame, pt))
 
 XS_FIXED_GRADE = 0.03   # a solved motorway's or trunk's ramps rise at this (_lift_approaches)
 XS_FLOOR_M = 150.0      # m round a solved crossing no road is dug under its target (_lower_underpasses)
@@ -3098,7 +3126,7 @@ class _Planner:
                     _caught(e)
                     log.debug("grading: approaches of %s: %s: %s", key, type(e).__name__, e)
             # (the carriageways' profiles before the dips: a motorway under another road's low deck still dips)
-            if CW_ON and plans:
+            if _cw_any() and plans:
                 try:
                     self._apply_carriageways(plans, pspecs)
                 except Exception as e:      # as they were rather than no grading
@@ -3120,7 +3148,7 @@ class _Planner:
                 except Exception as e:
                     _caught(e)
                     log.debug("grading: junctions after the dips of %s: %s: %s", key, type(e).__name__, e)
-            if SEAMS_ON and CW_ON and plans:
+            if SEAMS_ON and _cw_any() and plans:
                 try:            # the deck's height at each carriageway road's abutment end, whatever the passes did to it
                     if self._pin_cw_ends(plans, pspecs) and JUNCTION_SNAP_ON:
                         snap_junctions([p for _f, p in plans], pspecs)      # (the side roads meet it again)
@@ -4304,7 +4332,7 @@ class _Planner:
             L = float(dnp.hypot(*np.diff(b, axis=0).T).sum())
             # (a carriageway's deck, any length, joined or not: its height is its profile's, the roads under it dip
             # to clear it)
-            cw_deck = CW_ON and not rail and self._cw_z_at(b, b[:1]) is not None
+            cw_deck = _cw_any() and not rail and self._cw_z_here(b, b[:1]) is not None
             max_l = UNDER_CHAIN_MAX_M if n in chained else UNDER_MAX_BRIDGE_M
             mc = RAIL_MIN_CROSS_M if rail and limits else APPROACH_MIN_CROSS_M     # (shorter: signed roads only)
             if L < 2 * mc or (L > max_l and not rail and not cw_deck):
@@ -4337,7 +4365,7 @@ class _Planner:
                     for e, lv in enumerate(railwaysmod.approach_levels(b[:, :2], ground_xy)):
                         if lv is not None:
                             got[e] = max(got[e], lv[0])
-                if not fixed or (XS_ON and not rail and self._xsolve(b) is not None):
+                if not fixed or (_xs_any() and not rail and self._xsolve_here(b) is not None):
                     got[0] += self._end_raised(b[0])
                     got[1] += self._end_raised(b[-1])
                 if not rail:        # (or on its embankment's top, where its line ends down the slope: #684's fill)
@@ -4364,10 +4392,10 @@ class _Planner:
                     continue                    # a junction at the bridge's end
                 corridor = np.clip([arc_b - roadsmod.DECK_CLEAR_REACH_M, arc_b + roadsmod.DECK_CLEAR_REACH_M], 0.0, L)
                 cz, measured = None, False
-                if CW_ON and not rail_span[bi]:
+                if _cw_any() and not rail_span[bi]:
                     sb = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(b, axis=0).T))]
                     cpts = np.stack([dnp.interp(corridor, sb, b[:, 0]), dnp.interp(corridor, sb, b[:, 1])], axis=1)
-                    cz = self._cw_z_at(b, np.r_[cpts, pt[None]])
+                    cz = self._cw_z_here(b, np.r_[cpts, pt[None]])
                 if cz is not None:
                     deck = float(np.min(cz))
                 else:
@@ -4444,7 +4472,7 @@ class _Planner:
                     xs_floor.append((np.asarray(pt, f64), target, _road_fids(i, lines, [ground[g][3] for g in gids],
                                                                             gids), 8.0 + _xs.UNDER_GAP_M))
                 continue
-            sol = self._xsolve(spans[bi][0]) if XS_ON and not rail_span[bi] else None
+            sol = self._xsolve_here(spans[bi][0]) if _xs_any() and not rail_span[bi] else None
             if sol is not None and sol["cross"]:
                 # (crossings.ON: the road's target from the solve: its trusted height, less its share of the
                 # separation; lidar's fill under the deck taken off whatever the deck does)
@@ -5067,6 +5095,14 @@ class _Planner:
                 out.append((nu, ju, nl, jl, clear))
         return out
 
+    def _cw_z_here(self, line, pts, fid=None):
+        """_cw_z_at where the carriageways are on at the line's middle (CW_ON, or the solver's region: _cw_here), else
+        None (the rules as before): what the planning asks; _cw_z_at itself answers wherever it is asked."""
+        line = np.asarray(line, np.float64)[:, :2]
+        if not _cw_here(self.frame, line[len(line) // 2]):
+            return None
+        return self._cw_z_at(line, pts, fid)
+
     def _cw_z_at(self, line, pts, fid=None):
         """Heights of points pts (n, 2) on the family part line (of feature fid) from its carriageway's profile, or
         None."""
@@ -5118,7 +5154,7 @@ class _Planner:
             xy = np.asarray(p.xy, np.float64)[:, :2]
             if len(xy) < 2:
                 continue
-            z = self._cw_z_at(xy, xy, str(fid).split(":")[0])
+            z = self._cw_z_here(xy, xy, str(fid).split(":")[0])
             if z is None:
                 continue
             np_ = Plan(p.xy, z, p.half, p.abut, p.cut, p.road_half)
@@ -5149,12 +5185,12 @@ class _Planner:
             base = str(fid).split(":")[0]
             z = np.array(p.z, np.float64)
             s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
-            prof = self._cw_z_at(xy, xy, base)      # (None where a vertex is off the profile: ends read one by one)
+            prof = self._cw_z_here(xy, xy, base)      # (None where a vertex is off the profile: ends read one by one)
             out = z.copy()
             for end, flag in ((0, ab[0]), (-1, ab[1])):
                 if not flag:
                     continue
-                at = self._cw_z_at(xy, xy[end:end + 1] if end == 0 else xy[end:], base)
+                at = self._cw_z_here(xy, xy[end:end + 1] if end == 0 else xy[end:], base)
                 if at is None:
                     continue
                 d = float(np.asarray(at)[0]) - float(z[end])
@@ -6202,6 +6238,12 @@ class _Planner:
                 keep.append((line, half))
         return (got[0], keep) + tuple(got[2:])
 
+    def _xsolve_here(self, bridge):
+        """_xsolve where the solver is on at the bridge's middle (XS_ON, or its region: _xs_here), else None (the rules
+        as before): what the planning asks; _xsolve itself answers wherever it is asked."""
+        b = np.asarray(bridge, np.float64)[:, :2]
+        return self._xsolve(bridge) if _xs_here(self.frame, b[len(b) // 2]) else None
+
     @_marked("_xsolve_cache", lambda self, bridge: (
         round(float(bridge[0][0]), 1), round(float(bridge[0][1]), 1), round(float(bridge[-1][0]), 1),
         round(float(bridge[-1][1]), 1), len(bridge)))
@@ -6254,7 +6296,7 @@ class _Planner:
                     cls = bc
         if cls is None or bridge_chain(bridge, bridges):
             return None                 # (not a road bridge we know, or a chain: stage 1 is single spans)
-        if CW_ON and _cw.family(cls) is not None and self._cw_z_at(bridge, bridge[:1]) is not None:
+        if _cw_any() and _cw.family(cls) is not None and self._cw_z_here(bridge, bridge[:1]) is not None:
             return None                 # (a carriageway's: its profile decides, carriageways.py)
         # the ground roads near it, each once, with their class (paths apart: they neither tie nor weigh much)
         lo_b, hi_b = bridge.min(0) - xs.TIE_M - 20.0, bridge.max(0) + xs.TIE_M + 20.0
@@ -6382,7 +6424,7 @@ class _Planner:
         bridge = np.asarray(hc["bridges"][bi], np.float64)[:, :2]
         cls = (hc.get("bridge_cls") or [None] * len(hc["bridges"]))[bi]
         if cls is None or cls in APPROACH_SKIP or str(cls).endswith("_link") or (
-                CW_ON and _cw.family(cls) is not None):
+                _cw.family(cls) is not None and _cw_here(self.frame, bridge[len(bridge) // 2])):
             return None
         lam, lom, _ = self.frame.enu_to_geodetic(bridge[:, 0], bridge[:, 1], 0.0)
         pad = 50.0 / 111320.0
@@ -6770,11 +6812,11 @@ class _Planner:
             ab = getattr(p, "abut", None)
             if sp is None or ab is None or not (ab[0] or ab[1]):
                 continue
-            if CW_ON and _cw.family(getattr(sp, "cls", None) + ("_link" if _is_link(sp) else "")) is not None:
-                continue            # (its deck is drawn at its carriageway's profile: _pin_cw_ends, roads.DECK_Z_HOOK)
             xy = np.asarray(p.xy, np.float64)[:, :2]
             if len(xy) < 2:
                 continue
+            if _cw.family(getattr(sp, "cls", None) + ("_link" if _is_link(sp) else "")) is not None and                     _cw_here(self.frame, xy[len(xy) // 2]):
+                continue            # (its deck is drawn at its carriageway's profile: _pin_cw_ends, roads.DECK_Z_HOOK)
             z = np.array(p.z, np.float64)
             s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
             moves = []
@@ -7098,7 +7140,7 @@ class _Planner:
         if NEAREST_END:
             hit = hit[np.argsort(d[hit], kind="stable")]
         bridge = hc["bridges"][hc["end_of"][int(hit[0])]]
-        sol = self._xsolve(bridge) if XS_ON else None
+        sol = self._xsolve_here(bridge) if _xs_any() else None
         # the bridge's own cells (a few, it is short): the roads crossing under it and the parts it joins
         lam, lom, _ = self.frame.enu_to_geodetic(bridge[:, 0], bridge[:, 1], 0.0)
         pad = 50.0 / 111320.0
@@ -8457,7 +8499,7 @@ def _deck_z_hook(frame, lines, fids=None):
         pl, _idx = store.planners_of(la[len(la) // 2:len(la) // 2 + 1], lo[len(lo) // 2:len(lo) // 2 + 1])[0]
         e, n, _ = pl.frame.geodetic_to_enu(la, lo, 0.0)
         xy = np.stack([np.asarray(e, np.float64), np.asarray(n, np.float64)], axis=1)
-        z = pl._cw_z_at(xy, xy, fid)
+        z = pl._cw_z_here(xy, xy, fid)
         if z is None:
             out.append(None)
             continue
@@ -8465,7 +8507,7 @@ def _deck_z_hook(frame, lines, fids=None):
     return out if any(o is not None for o in out) else None
 
 
-if CW_ON:
+if _cw_any():           # (in the solver's region only: _cw_z_at answers None elsewhere, the decks as before)
     roadsmod.DECK_Z_HOOK = _deck_z_hook
 
 

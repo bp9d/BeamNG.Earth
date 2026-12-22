@@ -1,5 +1,6 @@
 """Grade separations solved as one height problem (GitHub proposal "solve overpasses and interchanges as one height
-problem", stage 1: a single-span bridge over the roads crossing under it). Off by default: BNE_INTERCHANGE=1.
+problem", stage 1: a single-span bridge over the roads crossing under it). Off by default: BNE_INTERCHANGE=1. On in a
+region whose elevation is a bare-earth DTM without the decks (region(): Japan's GSI DTM), there only.
 
 Today each rule moves one road: the road under a never-raised overpass dips (grading._lower_underpasses, #126), the
 roads onto a raisable one rise (_lift_approaches, never a motorway's or trunk's: APPROACH_SKIP), and #504 keeps a road
@@ -28,6 +29,29 @@ import numpy as np
 import dnp
 
 ON = os.environ.get("BNE_INTERCHANGE", "0").lower() in ("1", "on", "yes", "true")
+OFF = os.environ.get("BNE_INTERCHANGE", "").lower() in ("0", "off", "no", "false")
+
+
+def region():
+    """Where the solver is on besides ON: a callable (lat, lon) -> bool, or None. GSI Japan's bare-earth DTM
+    (japanmods.gsidem, dem._japan) no longer carries a bridge's deck, so the rules that read the elevation alone left
+    the roads over and under a structure at the wrong heights there (the user, 2026-11-11: a steep ramp at a tunnel's
+    mouth, an overpass dragged by the tunnel below it): on where GSI has data (gsidem.in_japan; Korea, inside GSI's
+    box, keeps the rules). From the settings alone, so every process and cell answers the same. BNE_INTERCHANGE=0:
+    None."""
+    if OFF:
+        return None
+    import japanmods
+    g = japanmods.gsidem()
+    return g.in_japan if g is not None else None
+
+
+def on_at(lat, lon):
+    """Is the solver on at (lat, lon): everywhere (ON), or in its region()?"""
+    if ON:
+        return True
+    r = region()
+    return r is not None and bool(r(float(lat), float(lon)))
 
 UNDER_GAP_M = 20.0      # m past the bridge's half width (its embankment's foot) the road under is first read ...
 UNDER_RUN_M = 60.0      # ... and over this much further, on each side (lidar's fill under Wezep's A28 deck ran

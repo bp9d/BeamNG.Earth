@@ -1,5 +1,5 @@
 """GSI Japan elevation tiles (japan/gsidem.py): the signed 24-bit decode, the Japan BBox, the dem5a_png -> dem_png
-fallback, the coverage mask (in_japan, cell_tags). No network: the decode and BBox
+fallback, the coverage mask (in_japan, cell_tags) and the interchange solver's region. No network: the decode and BBox
 tests are synthetic, the fallback tests use a fake fetcher."""
 import io
 import sys
@@ -157,6 +157,18 @@ class InJapanTest(unittest.TestCase):
         self.assertEqual(len(tags), 1)
         self.assertTrue(tags[0].startswith(f"gsi{gsidem.VERSION}x"))
         self.assertEqual(gsidem.cell_tags(mapcells.cell_of(*NOT_JAPAN["Busan"])), ())
+
+
+class CrossingsRegionTest(unittest.TestCase):
+    def test_solver_on_in_japan_only(self):
+        """With BNE_INTERCHANGE unset the interchange solver is on where GSI's DTM is used, nowhere else."""
+        import crossings
+        if crossings.ON or crossings.OFF:
+            self.skipTest("BNE_INTERCHANGE set")
+        for name, (la, lo) in JAPAN.items():
+            self.assertTrue(crossings.on_at(la, lo), name)
+        for name, (la, lo) in NOT_JAPAN.items():
+            self.assertFalse(crossings.on_at(la, lo), name)
 
 
 if __name__ == "__main__":
