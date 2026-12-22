@@ -9,14 +9,19 @@
 --
 -- Here: the server's graph is indexed on a grid of CELL_M cells over several frames (BUILD_EDGES links a frame, the
 -- old index drawn meanwhile: no frame without roads), and drawRoads is replaced by one drawing from it the way the
--- stock one does (the same line call, widths and colours). Without a graph of ours (a stock level, a graph not yet
--- here) the stock function draws.
+-- stock one does (the same line call and colours). Without a graph of ours (a stock level, a graph not yet here) the
+-- stock function draws.
+--
+-- Widths by road (the user, 2026-11-21: the minimap looked rough, every road the same thin line): the stock width
+-- (2 m) times M.widthFactor of the link's drivability (its class: main roads, then tertiary, then the rest at the stock
+-- width) and its half width (navgraph radius: a four-lane road wider than a two-lane one). Never thinner than stock.
 local M = {}
 
 M.CELL_M = 128
 M.BUILD_EDGES = 1500        -- links indexed a frame (~0.3 ms)
 
-local index = nil           -- the index drawn: { links = {x1, y1, x2, y2, class, ...}, cells = {key -> {lIdx...}}, graph }
+local index = nil           -- the index drawn: { links = {x1, y1, x2, y2, class, ...}, widths = {lIdx -> factor},
+                            -- cells = {key -> {lIdx...}}, graph }
 local building = nil        -- coroutine building the next one
 local buildingFor = nil     -- the graph it is for
 local stamp, seen = 0, {}   -- per draw: a link in several cells drawn once
@@ -35,11 +40,28 @@ function M.class(d)
   return d >= 0.85 and 1 or (d > 0.25 and 2 or 3)
 end
 
+-- Width factors (of the stock 2 m line) by drivability (navgraph.DRIVE: motorway .. secondary 1.0, tertiary 0.9,
+-- residential / unclassified 0.8, service and below lower). MAIN_D sits under 1.0 by a few of Germany's give-way steps
+-- (navgraph.DE_YIELD_STEP 0.02: a primary's approach stepped to 0.98 .. 0.92 stays a main road), TERTIARY_D at the
+-- road colour's start (M.class: 0.85; a tertiary's 205 approach, 0.88, stays one).
+M.MAIN_D, M.MAIN_W = 0.91, 1.6
+M.TERTIARY_D, M.TERTIARY_W = 0.85, 1.25
+-- ... times the link's half width over WIDE_RADIUS_M (a two-lane road's ~3 m), from 1 up to WIDE_MAX
+M.WIDE_RADIUS_M, M.WIDE_MAX = 3.0, 1.5
+
+-- Pure: a link's line width factor from its drivability d and half width r (m; nil: none, a tunnel line).
+function M.widthFactor(d, r)
+  d = d or 1
+  local f = d >= M.MAIN_D and M.MAIN_W or (d >= M.TERTIARY_D and M.TERTIARY_W or 1)
+  if type(r) == 'number' and r > M.WIDE_RADIUS_M then f = f * math.min(r / M.WIDE_RADIUS_M, M.WIDE_MAX) end
+  return f
+end
+
 -- Pure (a coroutine when yieldEvery): the index of graph g ({nodes = {name -> {x, y, z, radius}}, edges =
 -- {{a, b, oneWay, out, back, speed, drivability, radius}}}). A link is in every cell its box (ends +- radius) touches.
 function M.build(g, cellM, yieldEvery)
   cellM = cellM or M.CELL_M
-  local links, cells = {}, {}
+  local links, cells, widths = {}, {}, {}
   local done = {}
   local n = 0
   for c, e in ipairs(g.edges or {}) do
@@ -50,6 +72,7 @@ function M.build(g, cellM, yieldEvery)
         done[pk] = true
         local l = #links + 1
         links[l], links[l + 1], links[l + 2], links[l + 3], links[l + 4] = a[1], a[2], b[1], b[2], M.class(e[7])
+        widths[l] = M.widthFactor(e[7], e[8])
         local ra, rb = a[4] or 0, b[4] or 0
         local i0 = floor(math.min(a[1] - ra, b[1] - rb) / cellM)
         local i1 = floor(math.max(a[1] + ra, b[1] + rb) / cellM)
@@ -71,6 +94,7 @@ function M.build(g, cellM, yieldEvery)
   for c, ln in ipairs(g.lines or {}) do
     local l = #links + 1
     links[l], links[l + 1], links[l + 2], links[l + 3], links[l + 4] = ln[1], ln[2], ln[3], ln[4], M.class(ln[5])
+    widths[l] = M.widthFactor(ln[5])
     for i = floor(math.min(ln[1], ln[3]) / cellM), floor(math.max(ln[1], ln[3]) / cellM) do
       for j = floor(math.min(ln[2], ln[4]) / cellM), floor(math.max(ln[2], ln[4]) / cellM) do
         local k = key(i, j)
@@ -82,7 +106,7 @@ function M.build(g, cellM, yieldEvery)
     if yieldEvery and c % yieldEvery == 0 then coroutine.yield() end
   end
   n = #links / 5
-  return { links = links, cells = cells, cellM = cellM, count = n, graph = g }
+  return { links = links, widths = widths, cellM = cellM, cells = cells, count = n, graph = g }
 end
 
 -- Pure: the links (their first index in idx.links) whose cells meet the square of half size r round (x, y), each once.
@@ -145,15 +169,16 @@ local function draw(p, radius, td, debugSettings, camPos, scale, dpi)
   local fg, lbg = layers.ROADS_FG, layers.ROADS_BG
   local line = td.lineRoundEndWithBackground
   dpi = dpi or 1
-  local w = 2 / (scale + 1e-10) * dpi
-  local wb = w + 2 * dpi
-  local links = index.links
+  local w0 = 2 / (scale + 1e-10) * dpi         -- (the stock width: 2 m; its dark edge 2 px wider)
+  local edge = 2 * dpi
+  local links, widths = index.links, index.widths
   table.clear(list)
   M.query(index, camPos.x, camPos.y, radius, list)
   for t = 1, #list do
     local l = list[t]
-    line(td, links[l], links[l + 1], links[l + 2], links[l + 3], w, wb, colours[links[l + 4]], bg, xx, xy, yx, yy,
-      ox, oy, fg, lbg)
+    local w = w0 * (widths[l] or 1)
+    line(td, links[l], links[l + 1], links[l + 2], links[l + 3], w, w + edge, colours[links[l + 4]], bg, xx, xy, yx,
+      yy, ox, oy, fg, lbg)
   end
   if p then p:add('Roads') end
 end

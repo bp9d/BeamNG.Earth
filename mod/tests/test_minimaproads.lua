@@ -15,6 +15,15 @@ T.check(R.class(0.95) == 1 and R.class(0.5) == 2 and R.class(0.1) == 3 and R.cla
 -- a road; no drivability class lies in 0.85 .. 0.9)
 T.check(R.class(1) == 1 and R.class(0.9) == 1 and R.class(0.88) == 1 and R.class(0.85) == 1 and R.class(0.84) == 2
   and R.class(0.8) == 2 and R.class(0.26) == 2 and R.class(0.25) == 3, 'the boundaries: 0.85 and 0.25')
+-- widths by road: main roads, tertiary, the rest at the stock width; wider for a wide road, never thinner than stock
+T.check(R.widthFactor(1, 3) == R.MAIN_W and R.widthFactor(0.98, 3) == R.MAIN_W and R.widthFactor(0.92, 3) == R.MAIN_W,
+  "main roads (Germany's stepped approaches too)")
+T.check(R.widthFactor(0.9, 3) == R.TERTIARY_W and R.widthFactor(0.88, 3) == R.TERTIARY_W, 'tertiary')
+T.check(R.widthFactor(0.8, 3) == 1 and R.widthFactor(0.4, 2) == 1 and R.widthFactor(0.1, 1) == 1, 'the rest: stock')
+T.check(math.abs(R.widthFactor(1, 6) - R.MAIN_W * 1.5) < 1e-9 and math.abs(R.widthFactor(0.8, 3.6) - 1.2) < 1e-9
+  and R.widthFactor(1, 30) == R.MAIN_W * R.WIDE_MAX and R.widthFactor(1) == R.MAIN_W, 'a wider road wider, capped')
+T.check(math.abs(idx.widths[1] - 4 / 3) < 1e-9 and idx.widths[6] == R.MAIN_W and idx.widths[11] == 1,
+  "the index keeps each link's factor (a-b residential 4 m, b-c main 3 m, c-far a track)")
 -- (by cell: the links of the cells the square meets, each once; the canvas clips the rest)
 local q = R.query(idx, 0, 0, 60)
 T.check(#q == 2 and idx.links[q[1]] == 0 and idx.links[q[1] + 2] == 50, 'near the origin: a-b, and b-c in the same cell')
@@ -50,7 +59,7 @@ do
   package.loaded['ui/apps/minimap/layers'] = { ROADS_FG = 1, ROADS_BG = 2 }
   local stockCalls = 0
   _G.ui_apps_minimap_roads = { drawRoads = function() stockCalls = stockCalls + 1 end }
-  local td = { lineRoundEndWithBackground = function(_, x1, y1, x2, y2, w, wb, c) drawn[#drawn + 1] = { x1, c } end }
+  local td = { lineRoundEndWithBackground = function(_, x1, y1, x2, y2, w, wb, c) drawn[#drawn + 1] = { x1, c, w, wb } end }
   T.check(R.hook(), 'hooked')
   local hooked = ui_apps_minimap_roads.drawRoads
   T.check(R.hook() and ui_apps_minimap_roads.drawRoads == hooked, 'hooked once')
@@ -60,6 +69,9 @@ do
   ui_apps_minimap_roads.drawRoads(nil, 100, td, {}, { x = 0, y = 0 }, 0.5, 1)
   T.check(#drawn == 2 and drawn[1][2] == 'L' and drawn[2][2] == 'C' and stockCalls == 1,
   'the small graph: built in one frame, drawn with the stock colours')
+  -- (scale 0.5 m a pixel: the stock 2 m line is 4 px (2 / (scale + 1e-10): to 1e-6), its edge 2 px wider)
+  T.check(math.abs(drawn[1][3] - 16 / 3) < 1e-6 and math.abs(drawn[1][4] - drawn[1][3] - 2) < 1e-6
+    and math.abs(drawn[2][3] - 4 * R.MAIN_W) < 1e-6, 'a wide residential road a little wider than stock, a main road wider')
   local frames = 0
   repeat
     R.update(big)
