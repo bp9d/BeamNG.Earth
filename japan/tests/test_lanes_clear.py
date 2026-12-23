@@ -56,6 +56,45 @@ class TrimUnderTest(unittest.TestCase):
         self.assertEqual(self.cut(1.5), half)
 
 
+class SharedArchTest(unittest.TestCase):
+    """Two low bores 8 m apart along x in one tube (x 0..60); the second is mapped 5 m past it at its start, 3 m short of its end."""
+    SQ, N = 1.0, 128
+
+    def ground(self, shared):
+        sp = roads.Spec(8.0, "paved", False, "trunk")
+        line = lambda x0, x1, y: np.c_[np.linspace(x0, x1, 14), np.full(14, y)]             # noqa: E731
+        parts = [("a", sp, line(0.0, 60.0, 0.0), np.full(14, 10.0), 0.0), ("b", sp, line(57.0, -5.0, 8.0), np.full(14, 10.0), 0.0)]
+        ax = 30.0 - self.N / 2 + np.arange(self.N)
+        x, y = np.meshgrid(ax, ax - 30.0)
+        z = np.where((x > 1) & (x < 59), 16.0, 10.0)
+        h = {"a": 5.0, "b": 5.0}
+        z = roads.arch_raise(parts, h, x.ravel(), y.ravel(), z.ravel(), shared=shared).reshape(z.shape)
+        return x, y, z, roads.tunnel_hole_mask(parts, z, 30.0, 0.0, self.SQ, h, shared=shared)
+
+    def blocked(self, shared):
+        """Lane squares outside or in the first metres of the tube with ground 0.3-4 m over the floor and no hole."""
+        x, y, z, hole = self.ground(shared)
+        c = [z[:-1, :-1], z[1:, :-1], z[:-1, 1:], z[1:, 1:]]
+        wall = (np.max(c, 0) > 10.3) & (np.min(c, 0) < 14.0) & ~hole[:-1, :-1]
+        lanes = ((y >= -4) & (y < 4)) | ((y >= 4) & (y < 12))
+        return int((wall & lanes[:-1, :-1]).sum()), z, x, y
+
+    def test_the_lanes_before_a_shared_tube_are_open(self):
+        n, z, x, y = self.blocked(True)
+        self.assertEqual(n, 0)
+        self.assertTrue((z[(np.abs(y - 4) < 8) & (x < 0)] <= 10.0).all(), "no soil before the portal")
+        self.assertTrue((z[(np.abs(y - 4) < 8) & (x > 5) & (x < 55)] >= 15.0).all(), "soil over the tube")
+        self.assertGreater(self.blocked(False)[0], 0)       # (each bore's own ends: soil in the lanes)
+
+    def test_one_arch_as_before(self):
+        sp = roads.Spec(8.0, "paved", False, "trunk")
+        part = ("a", sp, np.array([[0.0, 0.0], [60.0, 0.0]]), np.array([10.0, 10.0]), 0.0)
+        x, y = [v.ravel() for v in np.meshgrid(np.arange(-10.0, 70.0), np.arange(-10.0, 10.0))]
+        z = np.full(len(x), 12.0)
+        self.assertTrue(np.array_equal(roads.arch_raise([part], {"a": 5.0}, x, y, z, shared=True),
+                                       roads.arch_raise([part], {"a": 5.0}, x, y, z)))
+
+
 class WallsClearTest(unittest.TestCase):
     def test_points_in_lanes(self):
         d = [deck("a", 0.0, 10.0)]

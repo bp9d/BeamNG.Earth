@@ -12839,13 +12839,61 @@ LOW_HOLE_STEP = roadmesh.GRID_M + 0.5  # ... the cut a terrain grid step further
 TUNNEL_HOLE_MARGIN = 0.5    # m around the tube a portal's terrain hole reaches (above, below and sideways)
 
 
-def tunnel_hole_mask(parts, u, cx, cy, square, heights=None, mouths=None, subsea=None):
+# (japan/profile) two low arches side by side are drawn as one tube round both, square to the first one's ends
+# (_tunnel_chunks): the ground's soil over them, their flat mouths and their holes follow that tube, not each bore's own
+# mapped ends. Route 3's southbound bore at Orio (33.8661 N 130.7062 E) is mapped 4.9 m past the tube: its soil stood
+# 5 m high outside the portal, 2.5 m into the northbound lanes (the user 2026-12-23). And a hole's square that rises
+# across the opening is not filled again for a lane over it (a farm road mapped over that portal walled up 40 % of the
+# southbound one). In walls_clear_at's regions. BNE_ARCH_SHARED=off: as before
+ARCH_SHARED = os.environ.get("BNE_ARCH_SHARED", "on") != "off"
+ARCH_FILL_RISE_M = 1.5          # m: a square rising more than this is a wall, no carriageway
+
+
+def _shared_arches(parts, heights):
+    """(the pairs of `parts` one low tube is drawn round: [(i, j, midline (k, 3), width)], every other pair)."""
+    import roadmesh
+    low = lambda n: (heights or {}).get(parts[n][0], roadmesh.TUNNEL_H) < roadmesh.TUNNEL_H - 0.05      # noqa: E731
+    ok = [n for n, p in enumerate(parts) if np.isfinite(np.asarray(p[3])).all()]
+    pairs = [(ok[i], ok[j], np.asarray(mid, np.float64), w) for i, j, mid, w in twin_tunnels([parts[n] for n in ok])
+             if len(mid) >= 2]
+    return ([t for t in pairs if low(t[0]) and low(t[1])], [t for t in pairs if not (low(t[0]) and low(t[1]))])
+
+
+def _tube_part(parts, pair):
+    """The shared tube of a pair (_shared_arches) as a part: the first bore's id (its height and mouths)."""
+    i, _j, mid, w = pair
+    return (parts[i][0], parts[i][1]._replace(width=w), mid[:, :2], mid[:, 2], parts[i][4])
+
+
+def _mouth_runs(part, mid):
+    """A bore's line (k, 3) from each of its ends to just before the soil over its shared tube (midline mid): its lanes
+    there lie open, whether the bore's own end is before the tube's face or behind it. Pure."""
+    xy, z = np.asarray(part[2], np.float64)[:, :2], np.asarray(part[3], np.float64)
+    s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+    if s[-1] < 1.0:
+        return []
+    a = np.linspace(0.0, s[-1], int(s[-1] / 0.5) + 2)
+    q = np.c_[dnp.interp(a, s, xy[:, 0]), dnp.interp(a, s, xy[:, 1]), dnp.interp(a, s, z)]
+    out = []
+    for line in (q, q[::-1]):
+        e = 0 if dnp.hypot(*(mid[0, :2] - line[0, :2])) <= dnp.hypot(*(mid[-1, :2] - line[0, :2])) else -1
+        d = (mid[1] - mid[0] if e == 0 else mid[-2] - mid[-1])[:2]
+        along = (line[:, :2] - mid[e, :2]) @ (d / max(float(dnp.hypot(*d)), 1e-9))
+        far = np.flatnonzero(along >= LOW_HOLE_M - 0.5)
+        k = int(far[0]) if len(far) else len(line)
+        if 2 <= k < len(line):
+            out.append(line[:k])
+    return out
+
+
+def tunnel_hole_mask(parts, u, cx, cy, square, heights=None, mouths=None, subsea=None, shared=False):
     """Where the terrain block (heights u [iy, ix]: sample (ix, iy) at (cx - half + ix * square, cy - half +
     iy * square), half = n * square / 2) must be a hole for the tunnels `parts` ([(fid, spec, xy, z, lon)]: a
     TunnelProfiles' parts): the samples over a tube's footprint whose ground lies between its floor and its
     vault (+- TUNNEL_HOLE_MARGIN): the portals' openings into the hillside (the ground over the vault stays, as
     does ground under a tube crossing a hollow). subsea: the part ids of solved underwater profiles
-    (TunnelProfiles.subsea; their boxes' mouth bands cut too, UNDERWATER_BOX). Pure."""
+    (TunnelProfiles.subsea; their boxes' mouth bands cut too, UNDERWATER_BOX). shared: two low arches in one tube cut
+    as that tube (ARCH_SHARED). Pure."""
     import fast
     import roadmesh
     n = u.shape[0]
@@ -12856,9 +12904,17 @@ def tunnel_hole_mask(parts, u, cx, cy, square, heights=None, mouths=None, subsea
     # cut whatever the height (the ground left between the carriageways sloped into the shared opening, its portal face
     # covering what is above)
     parts = list(parts)
-    n_own = len(parts)
-    parts += [(parts[i][0], parts[i][1]._replace(width=w), mid[:, :2], mid[:, 2], parts[i][4])
-              for i, j, mid, w in twin_tunnels([p for p in parts if np.isfinite(np.asarray(p[3])).all()]) if len(mid) >= 2]
+    if shared and not subsea:
+        tubes, pairs = _shared_arches(parts, heights)
+        inside = {n for t in tubes for n in t[:2]}
+        twins = [_tube_part(parts, t) for t in pairs]
+        parts = [p for n, p in enumerate(parts) if n not in inside] + [_tube_part(parts, t) for t in tubes]
+        n_own = len(parts)
+        parts += twins
+    else:
+        n_own = len(parts)
+        parts += [(parts[i][0], parts[i][1]._replace(width=w), mid[:, :2], mid[:, 2], parts[i][4]) for i, j, mid, w in
+                  twin_tunnels([p for p in parts if np.isfinite(np.asarray(p[3])).all()]) if len(mid) >= 2]
     fast.require(88, "tunnel_holes")
     u = np.ascontiguousarray(u, np.float64)
     for k_, (_fid, spec, xy, z, _lon) in enumerate(parts):
@@ -12949,12 +13005,13 @@ ARCH_SIDE_M = 1.0           # m beside a low arch's tube its soil is raised too
 ARCH_SOIL_MIN = 0.6         # m of ground kept over a low arch's vault (arch_raise)
 
 
-def arch_raise(parts, heights, px, py, z, mouths=None, handover_parts=None):
+def arch_raise(parts, heights, px, py, z, mouths=None, handover_parts=None, shared=False):
     """z (ground heights at the anchor-frame points px, py) raised over the low arches among parts (TunnelProfiles
     parts; heights: their tubes, TunnelProfiles.heights) to ARCH_SOIL_MIN over the vault, beside it too, but for
     their mouths (LOW_HOLE_M, cut there by tunnel_hole_mask): the ground dipping into a low tube near its mouths
     made one-sided terrain triangles from the road's level up to the soil, seen as dark wedges in the opening from
-    outside (Central Park, 2026-10-17). Pure."""
+    outside (Central Park, 2026-10-17). shared: two low arches in one tube raised as that tube, the lanes of both open
+    before it (ARCH_SHARED). Pure."""
     import fast
     import roadmesh
     base = np.ascontiguousarray(z, np.float64)
@@ -12963,6 +13020,14 @@ def arch_raise(parts, heights, px, py, z, mouths=None, handover_parts=None):
     fast.require(0, "arch_raise_part")
     px = np.ascontiguousarray(px, np.float64)
     py = np.ascontiguousarray(py, np.float64)
+    runs = []
+    if shared and not handover_parts:
+        parts = list(parts)
+        tubes, _pairs = _shared_arches(parts, heights)
+        inside = {n for t in tubes for n in t[:2]}
+        runs = [(parts[n][1].width / 2 + roadmesh.TUNNEL_SHOULDER, run) for t in tubes for n in t[:2]
+                for run in _mouth_runs(parts[n], t[2])]
+        parts = [p for n, p in enumerate(parts) if n not in inside] + [_tube_part(parts, t) for t in tubes]
     for fid, spec, xy, zf, _lon in parts:
         th = (heights or {}).get(fid)
         if th is None or th >= roadmesh.TUNNEL_H - 0.05:
@@ -12988,6 +13053,9 @@ def arch_raise(parts, heights, px, py, z, mouths=None, handover_parts=None):
                                      float(ARCH_SOIL_MIN), float(LOW_HOLE_M), bool(m0), bool(m1),
                                      *((0.0,) if handover else ()))
             z[k] = zk
+    for hw, run in runs:                # (all of it a mouth: never over the floor)
+        fast._ef.arch_raise_part(z, px, py, np.ascontiguousarray(run[:, :2]), np.ascontiguousarray(run[:, 2]), float(hw),
+                                 1.0, 0.0, 1e9, True, True)
     if aprons:
         fast.require(669, "tunnel_mouth_aprons")
         fast._ef.tunnel_mouth_aprons(z, base, px, py, np.asarray(aprons, np.float64), float(LOW_HOLE_M))
@@ -13224,7 +13292,8 @@ def _block_arch_raise(tunnels, cell_fn, frame, la, lo, z, box):
         e, n, _ = frame.geodetic_to_enu(np.asarray(la, np.float64).ravel(), np.asarray(lo, np.float64).ravel(), 0.0)
         return arch_raise(parts, tunnels.heights, np.asarray(e), np.asarray(n),
                           np.asarray(z, np.float64).ravel(), getattr(tunnels, "mouths", None),
-                          _subsea_of(tunnels) if MOUTH_HANDOVER else None).reshape(np.shape(z))
+                          _subsea_of(tunnels) if MOUTH_HANDOVER else None,
+                          ARCH_SHARED and walls_clear_at(frame.lat0, frame.lon0)).reshape(np.shape(z))
     except Exception as ex:         # no raise rather than no block (a network error quietly; a bug where it shows)
         (log.debug if isinstance(ex, OSError) else log.warning)("arch raise: %s: %s", type(ex).__name__, ex)
         import revisit
@@ -13273,9 +13342,10 @@ def block_tunnel_holes(tunnels, cell_fn, frame, keep, cx, cy, square, rail_parts
     mask = None
     if parts:
         mask = tunnel_hole_mask(parts, u, cx, cy, square, getattr(tunnels, "heights", None),
-                                getattr(tunnels, "mouths", None), _subsea_of(tunnels))
+                                getattr(tunnels, "mouths", None), _subsea_of(tunnels),
+                                here := ARCH_SHARED and walls_clear_at(frame.lat0, frame.lon0))
         if mask is not None and mask.any():
-            mask = spare_carriageways(mask, parts, cells, frame, cx, cy, square)
+            mask = spare_carriageways(mask, parts, cells, frame, cx, cy, square, u if here else None)
     if rail:
         import railways
         rm = railways.tunnel_hole_mask(rail, u, cx, cy, square)
@@ -13287,10 +13357,11 @@ HOLE_ROAD_MARGIN = 0.3      # m past another road's carriageway no tunnel hole i
 HOLE_JOIN_M = 3.0           # m: a road with an end this near a tunnel part's end is its approach (its mouth cut)
 
 
-def spare_carriageways(mask, parts, cells, frame, cx, cy, square):
+def spare_carriageways(mask, parts, cells, frame, cx, cy, square, u=None):
     """mask with the hole samples inside the carriageway of a ground road that is not the tunnel's (another feature, not
     an approach joined at a mouth) filled again: a portal's opening reaching into a road beside or over it left a hole in
-    its lanes (GitHub #450, the A-7 near Málaga, a 2 m drop at the edge of a carriageway beside an underpass's mouth)."""
+    its lanes (GitHub #450, the A-7 near Málaga, a 2 m drop at the edge of a carriageway beside an underpass's mouth).
+    u (the block's heights): a square rising more than ARCH_FILL_RISE_M stays a hole (ARCH_SHARED)."""
     import fast
     own = {str(p[0]).split("#")[0] for p in parts}
     ends = np.array([np.asarray(p[2], np.float64)[k, :2] for p in parts for k in (0, -1) if len(p[2])], np.float64)
@@ -13319,6 +13390,8 @@ def spare_carriageways(mask, parts, cells, frame, cx, cy, square):
     x0, y0 = cx - n * square / 2, cy - n * square / 2
     out = mask.copy()
     for iy, ix in zip(*np.nonzero(mask)):
+        if u is not None and np.ptp(u[iy:iy + 2, ix:ix + 2]) > ARCH_FILL_RISE_M:
+            continue
         if not oth.clear((x0 + ix * square, y0 + iy * square), None, HOLE_ROAD_MARGIN):
             out[iy, ix] = False
     return out
