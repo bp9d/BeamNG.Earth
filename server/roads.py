@@ -14654,6 +14654,95 @@ def _tunnel_chunks(tunnels, cells, exact, terrain_paint=True):
     return roadmarkings.paint(out)
 
 
+# (japan/profile) no other road's sidewalk, kerb, gutter or puddle in a tunnel's mouth, nor on the open lanes the map calls
+# tunnel (they are no ground road, so nothing cut them there): a farm road mapped over Orio's portals (Route 3,
+# 33.8661 N 130.7062 E) hung its sidewalk from the hill's edge down into the lanes, a solid kerb 4.4 m high in the middle
+# of the northbound mouth (the user 2026-12-23). In walls_clear_at's regions. BNE_MOUTH_WALKS=off: as before
+MOUTH_WALKS = os.environ.get("BNE_MOUTH_WALKS", "on") != "off"
+MOUTH_WALKS_IN_M = 6.0          # m into the tube at least (the ground's edge over a low arch's mouth: LOW_HOLE_M) ...
+MOUTH_WALKS_MAX_M = 40.0        # ... on to where the ground is over the vault, this far at most
+MOUTH_WALKS_SIDE_M = 1.0        # m past the tube's shoulder (half a sidewalk)
+
+
+def mouth_cuts(parts, opened, heights, mouths, ground):
+    """[(the map feature, its line (k, 2), half width, its ends (2, 2))] where no other road's sidewalk runs: the open
+    sections `opened` and the closed parts' (`parts`) mouths, as far in as the ground (ground(xy) -> z) is not over
+    the vault. Pure."""
+    import roadmesh
+    out = []
+    for fid, sp, xy, _z, _lon in opened:
+        xy = np.asarray(xy, np.float64)[:, :2]
+        if len(xy) >= 2:
+            out.append((_tunnel_road(fid), xy, sp.width / 2 + MOUTH_WALKS_SIDE_M / 2, xy[[0, -1]]))
+    tubes, _pairs = _shared_arches(parts, heights)
+    mid_of = {n: t[2] for t in tubes for n in t[:2]}
+    for n, (fid, sp, xy, z, _lon) in enumerate(parts):
+        xy, z = np.asarray(xy, np.float64)[:, :2], np.asarray(z, np.float64)
+        s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))] if len(xy) >= 2 else np.zeros(1)
+        if s[-1] < 1.0 or not np.isfinite(z).all():
+            continue
+        a = np.linspace(0.0, s[-1], int(s[-1] / 0.5) + 2)
+        q = np.c_[dnp.interp(a, s, xy[:, 0]), dnp.interp(a, s, xy[:, 1]), dnp.interp(a, s, z)]
+        th = float((heights or {}).get(fid, roadmesh.TUNNEL_H))
+        for on, line in zip((mouths or {}).get(fid, (True, True)), (q, q[::-1])):
+            if not on:
+                continue
+            along = a.copy()
+            mid = mid_of.get(n)
+            if mid is not None:                 # (from the shared tube's face)
+                e = 0 if dnp.hypot(*(mid[0, :2] - line[0, :2])) <= dnp.hypot(*(mid[-1, :2] - line[0, :2])) else -1
+                d = (mid[1] - mid[0] if e == 0 else mid[-2] - mid[-1])[:2]
+                along = (line[:, :2] - mid[e, :2]) @ (d / max(float(dnp.hypot(*d)), 1e-9))
+            far = np.flatnonzero(along >= MOUTH_WALKS_MAX_M)
+            line = line[:int(far[0]) if len(far) else len(line)]
+            over = np.asarray(ground(line[:, :2]), np.float64) >= line[:, 2] + th
+            stop = np.flatnonzero((along[:len(line)] >= MOUTH_WALKS_IN_M) & over)
+            line = line[:max(int(stop[0]) + 1, 2) if len(stop) else len(line)]
+            if len(line) >= 2:
+                out.append((_tunnel_road(fid), line[:, :2].copy(), sp.width / 2 + roadmesh.TUNNEL_SHOULDER
+                            + MOUTH_WALKS_SIDE_M, xy[[0, -1]]))
+    return out
+
+
+def _mouth_cuts_of(tunnels, cells, near, frame, elev):
+    """mouth_cuts of a tile's tunnels ([] outside the regions, or when they are not at hand)."""
+    if tunnels is None or not MOUTH_WALKS or not walls_clear_at(frame.lat0, frame.lon0):
+        return []
+
+    def ground(xy):
+        la, lo, _ = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], np.zeros(len(xy)))
+        return elev(la, lo)
+    opened = tunnels.open_parts(cells, near) if getattr(tunnels, "open_parts", None) is not None else []
+    return mouth_cuts(list(tunnels.parts(cells, near)), opened, getattr(tunnels, "heights", None),
+                      getattr(tunnels, "mouths", None), ground)
+
+
+def _puddles_clear(chunks, cuts):
+    """The puddles (roadwear.puddle_chunks) of chunks, in place, without the quads touching one of cuts."""
+    import fast
+    segs, starts, hws = _blocker_segments(cuts)
+    for c in chunks:
+        if not (c.get("puddle") and c.get("quads") and c.get("poly")):
+            continue
+        p = np.asarray(c["poly"], np.float64)
+        if len(p) % 4 or len(c.get("uvq") or ()) != len(p):
+            continue
+        hit = np.asarray(fast._ef.inside_blockers(np.ascontiguousarray(p[:, :2]), segs, starts, hws)).reshape(-1, 4).any(1)
+        if hit.any():
+            keep = ~np.repeat(hit, 4)
+            c["poly"] = [v for v, k in zip(c["poly"], keep) if k]
+            c["uvq"] = [v for v, k in zip(c["uvq"], keep) if k]
+    chunks[:] = [c for c in chunks if not (c.get("puddle") and c.get("quads") and c.get("poly") == [])]
+
+
+def _cuts_for(cuts, fid, line):
+    """[(line, half width)] of mouth_cuts for the road fid (centre line `line`): not its own tunnel's, nor one it joins."""
+    ends = np.asarray(line, np.float64)[[0, -1], :2]
+    own = {str(fid)} | {f for f, _ln, _h, e in cuts if dnp.hypot(ends[:, None, 0] - e[None, :, 0],
+                                                                ends[:, None, 1] - e[None, :, 1]).min() < HOLE_JOIN_M}
+    return [(ln, h) for f, ln, h, _e in cuts if f not in own]
+
+
 FLOOR_JOINT_M = 1e-3        # m: two tunnel floors' ends this near are one joint (_floor_joints)
 FLOOR_JOINT_COS = 0.9848    # ... the two going on within 10 degrees of straight
 
@@ -17185,7 +17274,9 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         if roadwear.tier_of(wear) > 0:
             grassy, leaves = roadwear.verges(frame, roads, cover_fn, has_sidewalks,
                                              roadwear.fall_of(wear, frame.lat0) if roadwear.tier_of(wear) >= 2 else 0.0)
+    mouths_near = _mouth_cuts_of(tunnels, cells, near, frame, elev) if walks is not None else []
     for fid, spec, pts, lon in roads:
+        mine = _cuts_for(mouths_near, fid, pts) if mouths_near else []
         ws = None                               # (tapered where it meets a road of another width: road_tapers)
         if fid in seen:
             tp = joint_desc(road_copies.get(fid, [seen[fid][:2]]), lambda f: road_tapers(f, urban_fn, widths, left_hand))
@@ -17232,12 +17323,12 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             runs_on[j] = fids_l[j] < fid
         stop = np.where(sw_m & runs_on, tr.half + walk_a, tr.half)
         walk_blockers = _RoadCuts(tr, ne & ~drive_m, np.where(~tr.mask(cornered_of, fid, all_m) | ring_m, ring_hw, stop),
-                                  list(walk_cuts) + trams)
+                                  list(walk_cuts) + mine + trams)
         crossing_rails = [c for c in rail_cuts if railways.crosses(pts[:, :2], c[0])]
         walk_blockers += crossing_rails
         # a median's band stops at the other carriageways' curbs only (their sidewalk is on their far side: it cut
         # one carriageway's half of Boston Street's median away)
-        curb_blockers = _RoadCuts(tr, ne, tr.half, trams + crossing_rails)
+        curb_blockers = _RoadCuts(tr, ne, tr.half, mine + trams + crossing_rails)
         near_lines = [p2 for (f2, s2, p2, _l2), dr in zip(roads, drive_m) if f2 != fid and not dr and s2.kind in BUILT
                       and s2.cls not in ("footway", "path", "steps", "cycleway", "pedestrian", "service")] \
             if WALK_NEAR_SIDE and walls_clear_at(frame.lat0, frame.lon0) else []
@@ -17287,7 +17378,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 path_cuts = ([(mapped[:, :2], max(2.9, .5 * (w + style.width)))
                               for _, mapped, style in mapped_walks] if footway is not None else [])
                 if detached:
-                    wb = _RoadCuts(tr, ne & ~drive_m, tr.half + .45 * w, list(walk_cuts))
+                    wb = _RoadCuts(tr, ne & ~drive_m, tr.half + .45 * w, list(walk_cuts) + mine)
                 wb = wb + path_cuts
                 # whole runs near the tile first (joined across tile borders below), clipped to the tile after
                 for piece in clip_polyline(line, *near):
@@ -17320,6 +17411,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     continue
                 # no gravel edge where another carriageway is near: a ramp's gore and a narrow median are paved
                 pieces = [r for pc in pieces for r in cut_outside(pc, decal_blockers, 0.5)]
+            if mine:
+                pieces = [r for pc in pieces for r in cut_outside(pc, mine, 0.5, 0.5)]
             if look["m"] == EDGE_DECAL["m"] and (fid, side) in grassy:
                 look = {**look, "m": GRASS_EDGE_DECAL["m"]}
             elif SURFACE_V2 and look["m"] == EDGE_DECAL["m"] and spec.cls in GRAVEL_EDGE_ROADS and not spec.urban:
@@ -17355,13 +17448,16 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             has_sidewalks, skip=jinternal,
             exclude=lambda a, b: ((a, b) in straight or rampmerges.related(a, b, merge_layouts)
                                   or rampmerges.continuation(a, spec_of[a], b, spec_of[b], paint_joins))))
+        if mouths_near:
+            _puddles_clear(chunks, [(ln, h) for _f, ln, h, _e in mouths_near])
     if walks is not None:
         runs_near = join_walk_ends(runs_near, [(p2[:, :2], s2.width / 2) for _, s2, p2, _ in roads]
-                                   + list(walk_cuts) + rail_cuts    # (a cut's gap stays open: a driveway, a railway)
+                                   + list(walk_cuts) + [(ln, h) for _f, ln, h, _e in mouths_near] + rail_cuts    # (a cut's gap stays open: a driveway, a railway)
                                    + [(mapped[:, :2], 2.9) for _, mapped, _ in mapped_walks])
-        for fid, run, style in mapped_walks:
-            runs_near.append({"fid": fid, "pts": run, "w": style.width, "side": 1,
-                              "j": (False, False), "footway": style, "mapped": True})
+        for fid, run0, style in mapped_walks:
+            for run in (cut_outside(run0, _cuts_for(mouths_near, fid, run0), 0.5, 1.0) if mouths_near else [run0]):
+                runs_near.append({"fid": fid, "pts": run, "w": style.width, "side": 1,
+                                  "j": (False, False), "footway": style, "mapped": True})
         legacy_surfaces = {}
         import sidewalks as _sw
         v2_walks = _sw_v2() and bool(roads)

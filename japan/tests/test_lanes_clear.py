@@ -95,6 +95,42 @@ class SharedArchTest(unittest.TestCase):
                                        roads.arch_raise([part], {"a": 5.0}, x, y, z)))
 
 
+class MouthWalksTest(unittest.TestCase):
+    """A tunnel along x: open 0..20, then its tube to 100 under ground rising over the vault 9 m in; a farm road over it."""
+    def cuts(self, ground=lambda xy: np.where(xy[:, 0] > 29, 6.0, 0.0)):
+        sp = roads.Spec(8.0, "paved", False, "trunk")
+        part = lambda n, a, b: ("t.0#%d" % n, sp, np.array([[a, 0.0], [b, 0.0]]), np.zeros(2), 0.0)     # noqa: E731
+        return roads.mouth_cuts([part(1, 20.0, 100.0)], [part(0, 0.0, 20.0)], {"t.0#1": 5.0}, {"t.0#1": (True, False)}, ground)
+
+    def test_a_road_over_the_mouth_has_no_walk_there(self):
+        cuts = self.cuts()
+        self.assertEqual([c[0] for c in cuts], ["t", "t"])
+        self.assertAlmostEqual(cuts[1][1][-1, 0], 29.0, delta=0.6)       # as far in as the ground is not over the vault
+        self.assertAlmostEqual(self.cuts(lambda xy: np.full(len(xy), 9.0))[1][1][-1, 0], 26.0, delta=0.6)       # 6 m at least
+        self.assertAlmostEqual(self.cuts(lambda xy: np.zeros(len(xy)))[1][1][-1, 0], 60.0, delta=0.6)           # 40 m at most
+        walk = lambda x: np.array([[x, y, 0.0] for y in np.arange(-30.0, 31.0, 2.0)])           # noqa: E731
+        for x, whole in ((10.0, False), (24.0, False), (50.0, True)):
+            got = roads.cut_outside(walk(x), roads._cuts_for(cuts, "farm", walk(x)), 0.5)
+            self.assertEqual(len(got) == 1, whole, x)
+            self.assertTrue(whole or all((np.abs(r[:, 1]) > 4).all() for r in got), x)
+
+    def test_its_own_road_and_its_approach_keep_theirs(self):
+        cuts = self.cuts()
+        self.assertEqual(roads._cuts_for(cuts, "t", np.array([[10.0, -30.0], [10.0, 30.0]])), [])
+        self.assertEqual(roads._cuts_for(cuts, "approach", np.array([[-80.0, 0.0], [0.5, 0.0]])), [])
+
+
+class TubeSkirtTest(unittest.TestCase):
+    def test_a_house_over_a_tube(self):
+        import buildings
+        ln, half = [np.array([[-50.0, 0.0], [50.0, 0.0]])], [5.0]
+        box = lambda y0, y1: np.array([[-4.0, y0], [4.0, y0], [4.0, y1], [-4.0, y1]])           # noqa: E731
+        for y0, y1, over in ((-20.0, 20.0, True), (3.0, 12.0, True), (6.0, 12.0, False)):
+            self.assertEqual(buildings.over_tube(box(y0, y1), ln, half), over, y0)
+        self.assertEqual(buildings.skirt_m(SimpleNamespace(tube=True), True), buildings.TUBE_SKIRT_M)
+        self.assertEqual(buildings.skirt_m(SimpleNamespace(tube=False), False), buildings.SKIRT_M)
+
+
 class WallsClearTest(unittest.TestCase):
     def test_points_in_lanes(self):
         d = [deck("a", 0.0, 10.0)]

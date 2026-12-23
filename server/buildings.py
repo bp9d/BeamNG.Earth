@@ -43,6 +43,11 @@ FOUNDATION_M = 0.6          # m the walls reach under the lowest ground of the f
 # detail) stands on the coarsest ground: the deepest skirt.
 SKIRT_M = 3.0
 SKIRT_LITE_M = 10.0
+# (japan/profile) over a road's tube the walls stop at the ground: the skirt hung through the vault into the lanes, a house's
+# wall across the southbound mouth of Route 3's Orio tunnel (33.8679 N 130.7086 E, the user 2026-12-23). In
+# roads.walls_clear_at's regions. BNE_TUBE_SKIRT=off: as before
+TUBE_SKIRT = os.environ.get("BNE_TUBE_SKIRT", "on") != "off"
+TUBE_SKIRT_M = 0.1
 MIN_AREA_M2 = 12.0          # footprints smaller than this are skipped (kiosks, sheds' slivers)
 MAX_VERTS = 64              # footprints with more vertices are simplified until under this
 SIMPLIFY_M = 0.35           # m: vertices closer than this to the line of their neighbours are dropped
@@ -877,7 +882,8 @@ def oriented_box(p):
 
 class Spec:
     """What is built for one footprint (decided by plan())."""
-    __slots__ = ("ring", "floors", "floor_h", "height", "roof", "roof_mat", "facade", "band", "shop", "plain", "min_h", "wall", "door", "windows", "front", "steeple", "stoop",
+    __slots__ = ("tube",)
+    __slots__ += ("ring", "floors", "floor_h", "height", "roof", "roof_mat", "facade", "band", "shop", "plain", "min_h", "wall", "door", "windows", "front", "steeple", "stoop",
                  "sign", "porch", "cls", "seed", "deck", "pitch", "portal", "gring", "ship", "fr_house", "across", "hi",
                  "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "eave", "pp")
 
@@ -2007,6 +2013,41 @@ def _open_tunnels(frame, lines, x0, y0, elev):
         _floor, kinds = roadsmod.tunnel_sections(s, g)
         out[k] = not np.asarray(kinds).any()
     return out
+
+
+def over_tube(ring, lines, halves):
+    """Does a footprint ring (k, 2) reach over one of the tunnels (lines [(m, 2)], half widths of their tubes)? Pure."""
+    r = np.asarray(ring, np.float64)[:, :2]
+    a = r
+    ab = np.roll(r, -1, 0) - a
+    l2 = np.maximum((ab ** 2).sum(1), 1e-12)
+    for ln, half in zip(lines, halves):
+        ln = np.asarray(ln, np.float64)
+        if len(ln) < 2 or (ln.min(0) - half > r.max(0)).any() or (ln.max(0) + half < r.min(0)).any():
+            continue
+        s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(ln, axis=0).T))]
+        t = np.linspace(0.0, s[-1], int(s[-1]) + 2)
+        p = np.c_[dnp.interp(t, s, ln[:, 0]), dnp.interp(t, s, ln[:, 1])]
+        p = p[((p > r.min(0) - half) & (p < r.max(0) + half)).all(1)]
+        if not len(p):
+            continue
+        k = np.clip(((p[:, None] - a[None]) * ab[None]).sum(2) / l2, 0.0, 1.0)
+        d = p[:, None] - (a[None] + k[..., None] * ab[None])
+        if ((d ** 2).sum(2).min(1) < half * half).any():
+            return True
+        x, y = p[:, None, 0], p[:, None, 1]
+        b = a + ab
+        with np.errstate(divide="ignore", invalid="ignore"):
+            cross = ((a[None, :, 1] > y) != (b[None, :, 1] > y)) & (
+                x < (b[None, :, 0] - a[None, :, 0]) * (y - a[None, :, 1]) / (b[None, :, 1] - a[None, :, 1]) + a[None, :, 0])
+        if (cross.sum(1) % 2 == 1).any():
+            return True
+    return False
+
+
+def skirt_m(spec, lite):
+    """m a building's walls reach under its lowest ground (SKIRT_M; over a tube: TUBE_SKIRT_M)."""
+    return TUBE_SKIRT_M if getattr(spec, "tube", None) else SKIRT_LITE_M if lite else SKIRT_M
 
 
 def base_z(spec, gmin, gmax):
@@ -3410,7 +3451,7 @@ def build(specs_and_ground, lite=False):
         mh = spec.min_h or 0.0
         if spec.deck and not lite and _parking_deck(m, spec, gmin, gmax, mat_idx):
             continue
-        z0 = gmin - (SKIRT_LITE_M if lite else SKIRT_M) if mh <= 0.5 else base_z(spec, gmin, gmax) + mh
+        z0 = gmin - skirt_m(spec, lite) if mh <= 0.5 else base_z(spec, gmin, gmax) + mh
         z_eave = base_z(spec, gmin, gmax) + mh + spec.height
         _walls(m, spec, ring, z0, z_eave, mat_idx, lite)
         for hole in (spec.holes or ()):               # (a courtyard's walls, facing the yard: the hole clockwise)
@@ -3514,7 +3555,7 @@ def collision_mesh(specs_and_ground):
         if _area2(ring) < 0:
             ring = ring[::-1]
         mh = spec.min_h or 0.0
-        z0 = gmin - FOUNDATION_M if mh <= 0.5 else base_z(spec, gmin, gmax) + mh
+        z0 = gmin - (TUBE_SKIRT_M if spec.tube else FOUNDATION_M) if mh <= 0.5 else base_z(spec, gmin, gmax) + mh
         z1 = base_z(spec, gmin, gmax) + mh + (spec.floor_h if spec.cls == "ship" else spec.height)  # (a ship: its deck)
         for loop in [ring] + list(spec.holes or ()):  # (a courtyard's walls too: its hole clockwise, facing the yard)
             for i in range(len(loop)):
@@ -5436,6 +5477,14 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     # that height (_passages), not the portal lift over a tunnel's line (a building passage at the street's level,
     # mapped as a short tunnel, floated the whole building 7.5 m over the street: London's mews arches, 2026-11-12)
     deck_lines = [d[0] for d in decks] if decks else []
+    tubes_xy, tubes_half = [], []
+    if TUBE_SKIRT and tunnels_xy:
+        import roadmesh
+        import roads as roadsmod
+        if roadsmod.walls_clear_at(frame.lat0, frame.lon0):
+            tubes_xy = list(tunnels_xy)
+            tubes_half = [h + roadmesh.TUNNEL_SHOULDER for h in
+                          getattr(tunnels_xy, "half", None) or [ROAD_PASSAGE_W / 2] * len(tunnels_xy)]
     tun_covered, tun_passages = None, ([], [])      # (the covered tunnels' lines; the open ones' (segments, half widths))
     if tunnels_xy is not None and not hasattr(tunnels_xy, "half"):
         tunnels_xy = RoadLines(tunnels_xy)          # (a plain list of lines: no widths, ROAD_PASSAGE_W)
@@ -5915,6 +5964,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 and not spec.deck and not spec.fr_house and spec.cls != landmarks.LANDMARK:
             spec.holes = at["_holes"]
         spec.portal = bool(at.get("portal"))
+        spec.tube = bool(tubes_xy) and over_tube(ring, tubes_xy, tubes_half)
         spec.ml = bool(at.get("ml"))
         if not valid_ground:
             continue
@@ -7737,7 +7787,7 @@ def _sky_mesh(items, day=False):
         windows = spec.windows is not False
         wall = (ms if windows else mi, _sky_colour(spec.facade, f * SKY_DAY_GAIN if day and windows else f))
         roof = (mi, _sky_colour(spec.roof_mat or ROOF_FLAT, f))
-        z0 = gmin - SKIRT_LITE_M
+        z0 = gmin - skirt_m(spec, True)
         z1 = base_z(spec, gmin, gmax) + float(spec.min_h or 0.0) + float(spec.height or 0.0)
         if z1 <= z0 + 0.5:
             continue
