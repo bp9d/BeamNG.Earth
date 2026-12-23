@@ -32,6 +32,50 @@ class MeasureTest(unittest.TestCase):
         self.assertIsNone(pt.measure(np.array([[0.0, 0.0], [0.0, 20.0]]), [rect(-10, -100, 10, 100)]))   # too short
 
 
+def every_area(line, polys):
+    """measure() the plain way: every area asked at every sample."""
+    s = np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(line, axis=0).T))))
+    W, O = [], []
+    if s[-1] < 2 * pt.END_SKIP + pt.STEP * (pt.MIN_SAMPLES - 1):
+        return None
+    for at in np.arange(pt.END_SKIP, s[-1] - pt.END_SKIP + 1e-9, pt.STEP):
+        p = np.array([np.interp(at, s, line[:, 0]), np.interp(at, s, line[:, 1])])
+        k = min(max(int(np.searchsorted(s, at)), 1), len(line) - 1)
+        t = line[k] - line[k - 1]
+        if np.hypot(*t) < 1e-6:
+            continue
+        t = t / np.hypot(*t)
+        n = np.array([-t[1], t[0]])
+        for sect, xy, _, _ in polys:
+            if sect != 4 and pt._inside(xy, p):
+                left, right = pt._ray(xy, p, n), pt._ray(xy, p, -n)
+                if left < pt.REACH and right < pt.REACH:
+                    W.append(left + right)
+                    O.append((left - right) / 2.0)
+                break
+    return (float(np.median(W)), float(np.median(O)), len(W)) if len(W) >= pt.MIN_SAMPLES else None
+
+
+class NearAreasTest(unittest.TestCase):
+    def test_only_the_near_areas_give_the_same(self):
+        # (a first visit to Yokohama waited minutes on every area asked at every sample, 2026-12-24)
+        rng = np.random.default_rng(5)
+        polys = pt._Polys()
+        for _ in range(300):
+            x, y = rng.uniform(-400, 400, 2)
+            w, h = rng.uniform(5, 90, 2)
+            polys.append(rect(x, y, x + w, y + h, sect=int(rng.integers(1, 6))))
+        got = 0
+        for _ in range(150):
+            line = np.cumsum(np.vstack([rng.uniform(-350, 350, (1, 2)), rng.uniform(-60, 60, (4, 2))]), axis=0)
+            want = every_area(line, polys)
+            self.assertEqual(pt.measure(line, polys), want)
+            self.assertEqual(pt.measure(line, list(polys)), want)
+            got += want is not None
+        self.assertGreater(got, 50)
+        self.assertIsNone(pt.measure(np.array([[0.0, -60.0], [0.0, 60.0]]), []))
+
+
 class LanesTest(unittest.TestCase):
     def test_kokura(self):
         # 小倉停車場線: 41.4 m, its one-way halves 7-9 m off the middle: 3 lanes each way (OpenStreetMap's lanes=3)

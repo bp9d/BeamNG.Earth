@@ -157,11 +157,24 @@ def has_cell(key):
     return VERSION > 0 and _cell(int(key.x), int(key.y)) is not None
 
 
+class _Polys(list):
+    """_polys_local's list with its boxes as arrays (boxes()): measure() asks which hold a point, thousands of times."""
+
+    def boxes(self):
+        """(lo (n, 2), hi (n, 2), may (n,): no junction)."""
+        got = self.__dict__.get("_boxes")
+        if got is None:
+            got = self._boxes = (np.array([p[2] for p in self], np.float64).reshape(-1, 2),
+                                 np.array([p[3] for p in self], np.float64).reshape(-1, 2),
+                                 np.array([p[0] != 4 for p in self], bool))
+        return got
+
+
 def _polys_local(data, lat0, lon0):
-    """[(sect, ring (k, 2) metres east / north of lat0, lon0, its bbox)]."""
+    """_Polys [(sect, ring (k, 2) metres east / north of lat0, lon0, its bbox)]."""
     rings, off, sect = data
     kx = 111320.0 * math.cos(math.radians(lat0))
-    out = []
+    out = _Polys()
     for i in range(len(sect)):
         r = rings[off[i]:off[i + 1]]
         xy = np.stack([(r[:, 0] - lon0) * kx, (r[:, 1] - lat0) * 110540.0], 1)
@@ -169,9 +182,14 @@ def _polys_local(data, lat0, lon0):
     return out
 
 
+def _next(xy):
+    """Each vertex's next one (np.roll(xy, -1, axis=0), a tenth of its time)."""
+    return np.concatenate((xy[1:], xy[:1]))
+
+
 def _inside(xy, p):
     x, y = xy[:, 0], xy[:, 1]
-    x2, y2 = np.roll(x, -1), np.roll(y, -1)
+    x2, y2 = _next(xy).T
     c = ((y > p[1]) != (y2 > p[1])) & (p[0] < (x2 - x) * (p[1] - y) / np.where(y2 - y == 0, 1e-12, y2 - y) + x)
     return bool(np.count_nonzero(c) % 2)
 
@@ -179,7 +197,7 @@ def _inside(xy, p):
 def _ray(xy, p, d):
     """Distance from p along unit d to the polygon's nearest edge (REACH when none)."""
     a = xy
-    b = np.roll(xy, -1, axis=0)
+    b = _next(xy)
     e = b - a
     den = d[0] * e[:, 1] - d[1] * e[:, 0]
     ok = np.abs(den) > 1e-12
@@ -197,18 +215,26 @@ def measure(line, polys):
     s = np.concatenate(([0.0], np.cumsum(seg)))
     if s[-1] < 2 * END_SKIP + STEP * (MIN_SAMPLES - 1):
         return None
+    # (the areas whose box the road's own box touches, then per sample those whose box holds it, in their order: every
+    # area asked for every sample took 4 s of a city's cell, Yokohama's 2,000 areas, 2026-12-24)
+    lo_, hi_, may = (polys if isinstance(polys, _Polys) else _Polys(polys)).boxes()
+    near = np.flatnonzero(may & (lo_ <= line.max(0)).all(1) & (hi_ >= line.min(0)).all(1))
+    if len(near) == 0:
+        return None
+    lo_, hi_ = lo_[near], hi_[near]
     W, O = [], []
-    for at in np.arange(END_SKIP, s[-1] - END_SKIP + 1e-9, STEP):
-        p = np.array([np.interp(at, s, line[:, 0]), np.interp(at, s, line[:, 1])])
-        k = min(max(int(np.searchsorted(s, at)), 1), len(line) - 1)
-        t = line[k] - line[k - 1]
-        tl = float(np.hypot(*t))
-        if tl < 1e-6:
-            continue
-        t = t / tl
+    at = np.arange(END_SKIP, s[-1] - END_SKIP + 1e-9, STEP)
+    pts = np.stack([np.interp(at, s, line[:, 0]), np.interp(at, s, line[:, 1])], 1)
+    ks = np.clip(np.searchsorted(s, at), 1, len(line) - 1)
+    ts = line[ks] - line[ks - 1]
+    tls = np.hypot(ts[:, 0], ts[:, 1])
+    held = (lo_[None] <= pts[:, None]).all(2) & (hi_[None] >= pts[:, None]).all(2)     # (sample, area)
+    for m in np.flatnonzero((tls >= 1e-6) & held.any(1)).tolist():
+        p, t = pts[m], ts[m] / tls[m]
         n = np.array([-t[1], t[0]])
-        for sect, xy, lo, hi in polys:
-            if sect == 4 or p[0] < lo[0] or p[0] > hi[0] or p[1] < lo[1] or p[1] > hi[1] or not _inside(xy, p):
+        for j in near[held[m]].tolist():
+            xy = polys[j][1]
+            if not _inside(xy, p):
                 continue
             left, right = _ray(xy, p, n), _ray(xy, p, -n)
             if left < REACH and right < REACH:
