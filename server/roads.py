@@ -7194,6 +7194,50 @@ def _blocker_segments(blockers):
     return arr[:3]
 
 
+# (japan/profile) no sidewalk past the road one merges with: a ramp's lane runs into the main road at a small angle, and its
+# sidewalk on that side, cut out inside the main carriageway only, came up again beyond it, a 24 m slab in the lanes (Route 3
+# at Munakata, 33.7972 N 130.5788 E, the user 2026-12-23). In walls_clear_at's regions. BNE_WALK_NEAR_SIDE=off: as before
+WALK_NEAR_SIDE = os.environ.get("BNE_WALK_NEAR_SIDE", "on") != "off"
+WALK_NEAR_COS = 0.866       # (within 30 degrees of each other: a crossing street is no merge)
+
+
+def near_side(run, own, others):
+    """The pieces of a sidewalk run (k, 3) of the road own (n, 2+) on its own side of the roads others [(m, 2+)] running
+    along it: a point whose way to its road's centre line crosses another's is left out. Pure."""
+    p = np.asarray(run, np.float64)
+    o = np.asarray(own, np.float64)[:, :2]
+    if len(p) < 2 or len(o) < 2:
+        return [run]
+    ab = np.diff(o, axis=0)
+    v = p[:, None, :2] - o[None, :-1]
+    u = np.clip((v * ab[None]).sum(2) / np.maximum((ab * ab).sum(1), 1e-12)[None], 0.0, 1.0)
+    q = v - u[..., None] * ab[None]                 # (centre line -> point)
+    j = dnp.hypot(q[..., 0], q[..., 1]).argmin(1)
+    n = np.arange(len(p))
+    q = q[n, j]
+    c = p[:, :2] - q
+    t = ab[j] / np.maximum(dnp.hypot(ab[j, 0], ab[j, 1]), 1e-9)[:, None]
+    far = np.zeros(len(p), bool)
+    lo, hi = np.minimum(p[:, :2], c).min(0), np.maximum(p[:, :2], c).max(0)
+    for ln in others:
+        ln = np.asarray(ln, np.float64)[:, :2]
+        if len(ln) < 2 or (ln.max(0) < lo).any() or (ln.min(0) > hi).any():
+            continue
+        d = np.diff(ln, axis=0)
+        w = ln[None, :-1] - c[:, None]
+        den = q[:, None, 0] * d[None, :, 1] - q[:, None, 1] * d[None, :, 0]
+        ok = np.abs(den) > 1e-9
+        den = np.where(ok, den, 1.0)
+        a = (w[..., 0] * d[None, :, 1] - w[..., 1] * d[None, :, 0]) / den         # (along centre -> point)
+        b = (w[..., 0] * q[:, None, 1] - w[..., 1] * q[:, None, 0]) / den         # (along the other's piece)
+        along = np.abs(t @ d.T) >= WALK_NEAR_COS * np.maximum(dnp.hypot(d[:, 0], d[:, 1]), 1e-9)[None]
+        far |= (ok & along & (a > 1e-6) & (a < 1.0) & (b >= 0.0) & (b <= 1.0)).any(1)
+    if not far.any():
+        return [run]
+    cut = np.flatnonzero(np.diff(far)) + 1
+    return [run[r] for r in np.split(n, cut) if len(r) >= 2 and not far[r[0]]]
+
+
 def _on_level(frame, elev, run):
     """The pieces of a sidewalk run (k, 3) whose ground (elev(lat, lon), the graded ground) lies within WALK_STEP_M of
     the run's own level (MIN_PIECE_M long at least)."""
@@ -17115,6 +17159,9 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         # a median's band stops at the other carriageways' curbs only (their sidewalk is on their far side: it cut
         # one carriageway's half of Boston Street's median away)
         curb_blockers = _RoadCuts(tr, ne, tr.half, trams + crossing_rails)
+        near_lines = [p2 for (f2, s2, p2, _l2), dr in zip(roads, drive_m) if f2 != fid and not dr and s2.kind in BUILT
+                      and s2.cls not in ("footway", "path", "steps", "cycleway", "pedestrian", "service")] \
+            if WALK_NEAR_SIDE and walls_clear_at(frame.lat0, frame.lon0) else []
         cut_boxes = {}                          # (_within_any's boxes of this road's cut lists)
         lb_memo = {}                            # (line_blockers by look kind and side, below)
         line_ok = nst.copy()                    # (nor a ramp's related road or its continuation)
@@ -17166,7 +17213,10 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 # whole runs near the tile first (joined across tile borders below), clipped to the tile after
                 for piece in clip_polyline(line, *near):
                     for cpiece, (j0, j1) in junctions.apply_cuts(piece, [] if detached else jcuts.get((fid, side), [])):
-                        pieces = (densify(simplify(r0)) for r0 in cut_outside(cpiece, wb, 0.5))
+                        kept = cut_outside(cpiece, wb, 0.5)
+                        if near_lines and not detached:
+                            kept = [r1 for r0 in kept for r1 in near_side(r0, pts, near_lines)]
+                        pieces = (densify(simplify(r0)) for r0 in kept)
                         for run in (pieces if detached else (r for p in pieces for r in _on_level(frame, elev, p))):
                             if len(run) < 2:
                                 continue

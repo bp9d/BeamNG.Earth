@@ -20,6 +20,26 @@ def deck(fid, y, z, width=9.0, x0=0.0, x1=100.0):
     return fid, SimpleNamespace(width=width), np.c_[x, np.full(len(x), y)], np.full(len(x), z), 130.0
 
 
+class NearSideTest(unittest.TestCase):
+    def run_(self, y=-4.0):
+        x = np.arange(0.0, 101.0, 1.0)
+        return np.c_[x, np.full(len(x), y), np.zeros(len(x))]
+
+    def test_a_merging_ramps_sidewalk_ends_at_the_main_road(self):
+        own = np.array([[0.0, 0.0], [100.0, 0.0]])
+        main = np.array([[0.0, -10.0], [100.0, 0.0]])            # (over the walk's line at x = 60)
+        got = roads.near_side(self.run_(), own, [main])
+        self.assertEqual(len(got), 1)
+        self.assertEqual((got[0][0, 0], got[0][-1, 0]), (0.0, 60.0))
+        self.assertEqual(len(roads.near_side(self.run_(4.0), own, [main])[0]), 101)      # (the other side: all of it)
+
+    def test_left_as_it_is(self):
+        own = np.array([[0.0, 0.0], [100.0, 0.0]])
+        run = self.run_()
+        for ln in ([[50.0, -20.0], [50.0, 20.0]], [[0.0, -8.0], [100.0, -8.0]], [[100.0, 0.0], [200.0, -5.0]]):
+            self.assertIs(roads.near_side(run, own, [np.array(ln)])[0], run, ln)     # (a crossing, beside it, going on)
+
+
 class WallsClearTest(unittest.TestCase):
     def test_points_in_lanes(self):
         d = [deck("a", 0.0, 10.0)]
