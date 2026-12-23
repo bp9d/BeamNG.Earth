@@ -194,16 +194,19 @@ WALL_COS = 0.94         # (within 20 degrees of each other)
 WALL_STEP_M = 1.0
 WALL_RUN_M = 12.0       # m along the road past a wall's end over which it is gone (and the other road's next piece counts)
 WALL_PAD_M = 80.0       # m round a wall whose plans grade its points
+WALL_DRAWN = os.environ.get("BNE_CW_WALL_DRAWN", "on") != "off"      # (Walls: the room shared by the widths drawn)
 
 
 class Walls:
     """Two carriageways side by side at different heights, their planned widths over each other (a one-way pair on a
     terrace: Route 3 at Orio, 33.8594 N 130.7066 E, 5.8 m apart and 5.5 m up, the user's car wrecked there 2026-12-22):
     equal in rank, grade_points gave the ground both share the mean of the two, waves of 1.4 m in the upper one's lane and
-    2 m of bank in the lower one's. Here each keeps its own surface up to the line midway between their edges, a wall
-    there. split(x, y) says which points are whose. Pure."""
+    2 m of bank in the lower one's. Here each keeps its own surface up to a wall between them, the room there shared by
+    the widths they are drawn (drawn: per plan its road's half width, or None: its planned one). Midway between their
+    planned edges it stood 0.9 m inside the upper road, 5.5 m deep, and 0.1 m past the lower's edge: a one-lane trunk
+    road is planned as wide as a city's, 7.6 m, and drawn 5.8 m. split(x, y) says which points are whose. Pure."""
 
-    def __init__(self, plans, rank_min):
+    def __init__(self, plans, rank_min, drawn=None):
         self.grid, self.packs = None, {}
         rows = []
         for k, p in enumerate(plans):
@@ -220,12 +223,15 @@ class Walls:
             d = np.empty_like(q)
             d[1:-1], d[0], d[-1] = q[2:] - q[:-2], q[1] - q[0], q[-1] - q[-2]
             d /= np.maximum(dnp.hypot(d[:, 0], d[:, 1]), 1e-9)[:, None]
+            road = float(np.max(np.asarray(getattr(p, "road_half", p.half), np.float64)))
+            n = drawn[k] if WALL_DRAWN and drawn is not None else None
+            need = max(min(road, float(n)), 0.5) if n else road
             rows.append((np.full(m, k, np.int64), q, dnp.interp(a, s, np.asarray(p.z, np.float64)), d,
                          np.full(m, float(np.max(np.asarray(p.half, np.float64)))), np.full(m, int(rk), np.int64),
-                         np.full(m, float(np.max(np.asarray(getattr(p, "road_half", p.half), np.float64))))))
+                         np.full(m, road), np.full(m, need)))
         if len(rows) < 2:
             return
-        of, xy, z, d, half, rank, road = (np.concatenate([r[c] for r in rows]) for c in range(7))
+        of, xy, z, d, half, rank, road, need = (np.concatenate([r[c] for r in rows]) for c in range(8))
         g = _Grid(xy, 2.0 * float(half.max()))
         got = []
         for n in range(0, len(xy), 20000):
@@ -275,7 +281,7 @@ class Walls:
         reach = 2.0 * float(half.max()) + WALL_STEP_M
         lo, hi = xy[i].min(0) - 2.0 * reach, xy[i].max(0) + 2.0 * reach
         kept = np.flatnonzero(((xy >= lo) & (xy <= hi)).all(1))
-        self.xy, self.of, self.half, self.road = xy[kept], of[kept], half[kept], road[kept]
+        self.xy, self.of, self.half, self.road, self.need = xy[kept], of[kept], half[kept], road[kept], need[kept]
         self.at = np.searchsorted(i, kept)
         self.n = np.searchsorted(i, kept, "right") - self.at
         self.other, self.w = other, w
@@ -296,7 +302,7 @@ class Walls:
             v = q[idx][i] - self.xy[j]
             dd = np.sqrt(v[:, 0] * v[:, 0] + v[:, 1] * v[:, 1])
             ok = dd < self.half[j]
-            i, j, dd = i[ok], j[ok], (dd - self.road[j])[ok]
+            i, j, dd = i[ok], j[ok], (dd / self.need[j] if WALL_DRAWN else dd - self.road[j])[ok]
             if not len(i):
                 continue
             o = np.lexsort((j, dd, i))      # (each point's nearest sample: whose side it is on)

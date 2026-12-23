@@ -8574,7 +8574,9 @@ class _Planner:
                 if ownsurface.ON:       # (a road passing beside a higher one keeps its own surface, ownsurface.py)
                     pack.own = ownsurface.Field(plans)
                 if ownsurface.WALLS_ON: # (two carriageways side by side at different heights: a wall between them)
-                    pack.walls = ownsurface.Walls(plans, GRADE_RANK_BUILT + 2 * JUNCTION_RANK["trunk"] - 1)
+                    least = GRADE_RANK_BUILT + 2 * JUNCTION_RANK["trunk"] - 1
+                    pack.walls = ownsurface.Walls(plans, least, self._plan_drawn(keys, plans, least)
+                                                  if ownsurface.WALL_DRAWN else None)
         out = (plans, pack)
         with self.lock:
             stages = self.__dict__.get("_road_stages", {})
@@ -9164,6 +9166,25 @@ class _Planner:
         for xy, hw in zones:
             fast._ef.over_tunnel(mask, ee, nn, np.ascontiguousarray(xy[:, :2], np.float64), float(hw), 0.0)
         return mask if mask.any() else None
+
+    def _plan_drawn(self, keys, plans, least):
+        """(japan/profile, ownsurface.Walls) per plan of rank least or more half the width its road is drawn (m), None: not known."""
+        want = {p.rid for p in plans if p.rank is not None and p.rank >= least and p.rid != -1}
+        got = {}
+        for k in sorted(keys, key=str) if len(want) > 1 else ():
+            try:
+                f = self.md.cell(k, layers=("roads",), kind="demand").layers.get("roads")
+            except Exception as e:      # (its half widths rather than no grading; not remembered, _caught)
+                _caught(e)
+                f = None
+            if f is None:
+                continue
+            for fid, sp in zip(f.ids, roadsmod.road_specs(f)):
+                if sp is not None and sp.width and sp.cls in ("motorway", "trunk"):
+                    r = road_id(fid)
+                    if r in want:
+                        got.setdefault(r, float(sp.width) / 2.0)
+        return [got.get(p.rid) for p in plans]
 
     def _apart(self, e, n, base, plans, pack, lift, out):
         """(japan/profile, ownsurface.Walls) out at the points on a carriageway's own side of a wall: as its plans grade

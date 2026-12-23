@@ -39,6 +39,18 @@ class WallsTest(unittest.TestCase):
         got = self.split([plan(0, 13.0), plan(5.8, 7.7, rid=2)], [(50, 0), (50, 2.7), (50, 3.1), (50, 5.8), (50, 20)])
         self.assertEqual(got, {0: ((1,), 1.0), 1: ((1,), 1.0), 2: ((0,), 1.0), 3: ((0,), 1.0)})
 
+    def test_the_wall_by_the_widths_drawn(self):
+        # (Orio: 8.1 m wide over a road planned 7.6 m and drawn 5.8 m wide, 6.1 m apart)
+        plans = [plan(0, 13.3, half=5.04, road=4.04), plan(6.1, 7.9, half=4.8, road=3.8, rid=2)]
+        q = np.arange(0.0, 6.2, 0.1)
+        def wall(drawn):
+            of = {a: o for at, o, _w in ownsurface.Walls(plans, RANK_MIN, drawn).split(np.full(len(q), 50.0), q) for a in at.tolist()}
+            return next(q[a] for a in range(len(q)) if of[a] == (0,))
+        self.assertGreater(wall([4.04, 2.9]), 0.8 * 4.04 + 0.2)          # (clear of the outer 4/5 of both)
+        self.assertLess(wall([4.04, 2.9]), 6.1 - 0.8 * 2.9 - 0.1)
+        self.assertAlmostEqual(wall([4.04, None]), wall(None), 1)
+        self.assertAlmostEqual(wall(None), 3.2, 1)
+
     def test_as_before_elsewhere(self):
         at = [(50, 0), (50, 3)]
         self.assertEqual(self.split([plan(0, 8.0), plan(5.8, 7.7, rid=2)], at), {})             # (at one height)
