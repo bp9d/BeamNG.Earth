@@ -40,6 +40,22 @@ class NearSideTest(unittest.TestCase):
             self.assertIs(roads.near_side(run, own, [np.array(ln)])[0], run, ln)     # (a crossing, beside it, going on)
 
 
+class TrimUnderTest(unittest.TestCase):
+    def cut(self, dz, flag=True):
+        """The edges' y of a 9 m deck and a 6 m one 6 m to its right, dz lower, after roadmesh.trim_overlaps."""
+        import roadmesh
+        x = np.arange(0.0, 61.0, 4.0)
+        rb = [((np.c_[x, np.full(len(x), y + w / 2)], np.c_[x, np.full(len(x), y - w / 2)], None, None, None,
+                np.full(len(x), z)), {"fid": k, "trlo": flag}) for k, y, w, z in (("m", 0.0, 9.0, 9.3), ("r", -6.0, 6.0, 9.3 - dz))]
+        return [(round(float(r[0][8, 1]), 2), round(float(r[1][8, 1]), 2)) for r, _c in roadmesh.trim_overlaps(rb)]
+
+    def test_a_deck_is_whole_over_a_ramp_a_car_fits_under(self):
+        whole, half = [(4.5, -4.5), (-3.0, -9.0)], [(4.5, -2.95), (-3.05, -9.0)]
+        self.assertEqual(self.cut(3.5), whole)
+        self.assertEqual(self.cut(3.5, False), half)        # (elsewhere as upstream)
+        self.assertEqual(self.cut(1.5), half)
+
+
 class WallsClearTest(unittest.TestCase):
     def test_points_in_lanes(self):
         d = [deck("a", 0.0, 10.0)]

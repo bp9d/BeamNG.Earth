@@ -405,6 +405,11 @@ def _ribbon_v(s, c):
 
 TRIM_DZ = (0.3, 4.5)                # m: another deck overlapping a deck in plan this far above or below it (two
                                     # surfaces, too near to pass over it: a ramp leaving its mainline) ...
+# (japan/profile) ... and in Japan (decks flagged "trlo", roads._deck_chunks) only until a car fits under the higher one: the
+# Kyushu Expressway's deck at Kurosaki (33.8674 N 130.7663 E) was cut 1.6 m into its lanes, a parapet there, for a ramp
+# 3-4.5 m under it. BNE_DECK_TRIM_UNDER=off: as before
+TRIM_UNDER_ON = os.environ.get("BNE_DECK_TRIM_UNDER", "on") != "off"
+TRIM_UNDER_DZ = 3.0
 TRIM_GAP_M = 0.05                   # ... each slab ends this short of halfway between their centre lines
 # ... and runs along it: within TRIM_ALONG_DEG of the deck's own way (a ramp leaving or joining it). A deck crossing it
 # passes over or under: a farm track's bridge 4.1 m under the B 254's at Trutzhain (50.8968, 9.2746) had both edges of
@@ -831,8 +836,9 @@ def trim_overlaps(rb, context=(), shared=None, coplanar=False):
     args = (np.ascontiguousarray(np.concatenate(lefts)), np.ascontiguousarray(np.concatenate(rights)),
             np.ascontiguousarray(np.concatenate(zs)), np.r_[0, np.cumsum(lens)].astype(np.int64),
             np.array(oid, np.int64), np.array(gid, np.int64), np.array(sh, bool), np.array(targets, np.int64))
+    top = TRIM_UNDER_DZ if TRIM_UNDER_ON and any(c.get("trlo") for _r, c in rb) else TRIM_DZ[1]
     tl_all, tr_all = fast._ef.deck_trim_overlaps(*args, np.array(
-        [TRIM_DZ[0], TRIM_DZ[1], TRIM_GAP_M, 1.0 if shared else 0.0, TRIM_ALONG_COS], np.float64))
+        [TRIM_DZ[0], top, TRIM_GAP_M, 1.0 if shared else 0.0, TRIM_ALONG_COS], np.float64))
     # (keep_edges: a tunnel's floor inside its own tube, roads._tunnel_chunks, is not pulled in under another deck
     # over it: its tube is built at the floor's whole width, and the pulled-in edge stood 0.25-0.5 m off its own tube's
     # shoulder under a floor 3.3 m over it at Bergen's Lovstakk junctions, a crack along the lanes; t1k)

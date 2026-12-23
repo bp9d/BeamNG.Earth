@@ -14735,10 +14735,11 @@ def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=No
                     logging.getLogger("earthd.roadsurf3").warning("deck surface: %s", ex)
             surface["deck_short"] = not deck_scope.kept_until()[0]
         depth = {d[0]: dd(d[0]) for d in got} if dd else None
+        here = frame is not None and walls_clear_at(frame.lat0, frame.lon0)
         if not covered:
             return _deck_chunks(got, exact, bridges._ground, depth, walks, shift_of, width_of, context_m,
                                 marks_of=marks_of, shapes=shapes, sheet_wide=wide, sheet_marks=sheet_marks,
-                                profiled=pf)
+                                profiled=pf, low_trim=here)
         if wide is not None:
             wide = [d for d in wide if _sheet_key(d[0], d[2]) not in covered]
         ordinary, by_group = [], {}
@@ -14758,7 +14759,7 @@ def _bridge_chunks(frame, bseen, elev, exact, bridges=None, cells=None, walks=No
             return _deck_chunks([got[i] for i in indices], exact, bridges._ground, depth, walks, shift_of,
                                 width_of, context_m, marks_of=marks_of, shapes=[shapes[i] for i in indices]
                                 if shapes is not None else None, sheet_wide=wide, sheet_marks=sheet_marks,
-                                profiled=pf, surface_cuts=cuts)
+                                profiled=pf, surface_cuts=cuts, low_trim=here)
         for indices, cuts in by_group.values():
             face_chunks.extend(chunks_for(indices, cuts))
         return chunks_for(ordinary) + face_chunks
@@ -15949,7 +15950,8 @@ def _cut_ends(ch, line, box):
 
 
 def _deck_chunks(decks, exact, ground_fn=None, depths=None, walks=None, shift_of=None, width_of=None, context_m=None,
-                 marks_of=None, shapes=None, sheet_wide=None, sheet_marks=None, profiled=None, surface_cuts=None):
+                 marks_of=None, shapes=None, sheet_wide=None, sheet_marks=None, profiled=None, surface_cuts=None,
+                 low_trim=False):
     """Deck + line chunks of bridge parts [(fid, spec, pts (k, 3), lon)] clipped to the box `exact`, and their decks
     within context_m (default DECK_CONTEXT_M) as "ctx" chunks (not drawn: build_tile's caller hands them to roadmesh.deck).
     ground_fn(xy) -> heights: a part's ends on the ground are its abutments (each deck chunk's "abut" points: the
@@ -15959,7 +15961,7 @@ def _deck_chunks(decks, exact, ground_fn=None, depths=None, walks=None, shift_of
     deck its roadshape shape or None: a shaped deck's rows kept to the chord rule, its ends skewed and buried
     (_deck_shape_ends), no junction surface. sheet_marks (BNE_ROADSHAPE=sheet): a list that gets the forks' nodes round
     the tile, deck_pads' skip (_sheet_marks). profiled (BNE_ROADSHAPE=profile, P3b): the part ids at their chain's
-    joint profile (its sheet couplings held there: no tile-time pins)."""
+    joint profile (its sheet couplings held there: no tile-time pins). low_trim: roadmesh.TRIM_UNDER_DZ (japan/profile)."""
     import rampmerges, roadmarkings
     def geometry(fid, spec, pts):
         sh = shift_of(fid, pts) if shift_of else None
@@ -16045,6 +16047,8 @@ def _deck_chunks(decks, exact, ground_fn=None, depths=None, walks=None, shift_of
                 if len(c) >= 2:
                     ch = _chunk({**_deck_look(spec), "deck": True}, dw, c)
                     ch.update(fixed=True, deck=True, fid=fid, ctx=True, tdir=_travel(spec))
+                    if low_trim:
+                        ch["trlo"] = True
                     _sheet_tag(ch, frame_line, sheet.get(i))
                     if shp is not None:
                         ch["kr"] = True
@@ -16063,7 +16067,7 @@ def _deck_chunks(decks, exact, ground_fn=None, depths=None, walks=None, shift_of
                         ch["dd"] = round(float(depths[fid]), 3)
                     out.append(ch)
     reach = {} if surface_cuts is not None else _deck_reach(decks, shifted, walks, width_of, sheet, exact,
-                        {fid for fid in joint_profiles if fid not in joint_excluded})
+                        {fid for fid in joint_profiles if fid not in joint_excluded}, low_trim)
     for i, (fid, spec, pts, lon) in enumerate(decks):
         # at a merge / split the whole deck shifted toward the ramp (its lines with it): the far edge goes straight on
         # from the narrower part's and the added lane widens it on the ramp's side alone; centred on its line it
@@ -16113,6 +16117,8 @@ def _deck_chunks(decks, exact, ground_fn=None, depths=None, walks=None, shift_of
                             ch["tu"] = round(max(1.0, w / DECK_CONCRETE_TILE_M), 3)
                         if look.get("deck"):
                             ch["deck"] = True
+                            if low_trim:
+                                ch["trlo"] = True
                             if fid in joint_profiles:
                                 ch['jn'] = joint_profiles[fid]
                                 ch['jskip'] = fid in joint_excluded
@@ -16157,7 +16163,7 @@ def _deck_chunks(decks, exact, ground_fn=None, depths=None, walks=None, shift_of
 REACH_WINDOW_M = DECK_CONTEXT_M + NEAR_M - 6.0 - 0.5
 
 
-def _deck_reach(decks, shifted, walks, width_of, sheet, exact, joints=()):
+def _deck_reach(decks, shifted, walks, width_of, sheet, exact, joints=(), low_trim=False):
     """{part index: stations (S, 4)}: each deck part's slab reach past its road along its whole drawn line, at fixed
     stations (earthfast deck_reach: s, reach left / right, flags), from the parts alone (in a canonical order), never
     from the tile's chunks: the two tiles either side of a seam agree on the cut row (seamprobe; per chunk, the median
@@ -16228,7 +16234,7 @@ def _deck_reach(decks, shifted, walks, width_of, sheet, exact, joints=()):
     if pieces:
         tok = object()
         cut = roadmesh.trim_overlaps([((st[a:b, 4:6].copy(), st[a:b, 6:8].copy(), None, None, None, st[a:b, 3].copy()),
-                                       {"fid": f}) for a, b, f in pieces], (), {f: tok for f in joints} or None)
+                                       {"fid": f, "trlo": low_trim}) for a, b, f in pieces], (), {f: tok for f in joints} or None)
         for (a, b, _f), ((left, right, *_r), _c) in zip(pieces, cut):
             st[a:b, 4:6], st[a:b, 6:8] = left, right
     st, soff = fast._ef.deck_reach(
