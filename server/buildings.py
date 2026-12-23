@@ -879,8 +879,7 @@ class Spec:
     """What is built for one footprint (decided by plan())."""
     __slots__ = ("ring", "floors", "floor_h", "height", "roof", "roof_mat", "facade", "band", "shop", "plain", "min_h", "wall", "door", "windows", "front", "steeple", "stoop",
                  "sign", "porch", "cls", "seed", "deck", "pitch", "portal", "gring", "ship", "fr_house", "across", "hi",
-                 "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "eave", "pp",
-                 "store")
+                 "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "eave", "pp")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -1771,8 +1770,6 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                 skel_cap=skel_cap, slope_dir=_slope_dir(roof, attrs.get("roof_direction")), eave=eave)
     if skel:
         spec.pitch = skel_pitch
-    if not part and roof == "flat" and (attrs.get("_store") or 0) > 0:
-        _plan_store(spec, float(attrs["_store"]), area, hw, cover)
     return francehouses.adapt(spec, attrs, lat, lon)
 
 
@@ -3276,121 +3273,6 @@ def _parking_deck(m, spec, gmin, gmax, mat_idx):
     return True
 
 
-# A large suburban store with its car park over the shops (Japan's: plateau_layer._stores counts the storeys): blank panel
-# walls with a storefront below, over them the parking storeys' long openings between spandrels, a parapet round the
-# parking on the roof, lift houses, a sign tower in the chain's colour. (Not one to drive into: the openings are dark.)
-STORE_TOWN_COVER = 0.35     # ... not where the rest of the tile is built up this much: a department store
-STORE_TILE_M2 = 256.0 * 256.0
-STORE_TOP_M = (3.0, 6.0)    # its height is to its lift houses and sign: the roof this much lower, a fifth of it
-STORE_PARK_M = 3.2          # a parking storey, ...
-STORE_PARK_SHARE = 0.6      # ... all of them at most this much of the walls
-STORE_SILL_M, STORE_HEAD_M = 1.1, 0.45      # wall under and over a parking storey's opening
-STORE_DEEP_M = 0.5          # the openings' depth
-STORE_PIER_M, STORE_PIER_W, STORE_CORNER_M = 9.0, 0.7, 1.6
-STORE_SIGN_RGB = ((0.70, 0.05, 0.32), (0.78, 0.10, 0.10), (0.05, 0.35, 0.60), (0.06, 0.45, 0.25), (0.90, 0.45, 0.06))
-STORE_DARK = (0.10, 0.10, 0.11)
-STORE_WALL = (0.94, 0.94, 0.92)
-STORE_ROAD_M = 70.0         # its storefront is on the wall facing a road this near
-STORE_SIGN_UP_M = 7.0       # the sign tower stands this far over the roof at least
-
-
-def _plan_store(spec, parking, area, hw, cover):
-    """spec as a store under `parking` storeys of car park (spec.store: their number, a storey's height, the top of the
-    sign tower, its colour), where it is one. Under one storey: a store's annex, its walls alone."""
-    h = float(spec.height or 0.0)
-    if parking < 1:
-        if h > 0.0:
-            spec.wall = spec.facade = custom_look(PANEL, STORE_WALL)
-            spec.windows, spec.band, spec.shop = False, None, True
-            spec.floors = min(int(spec.floors or 1), 2)
-            spec.floor_h = h / spec.floors
-            spec.store = (0, 0.0, h, None)
-        return
-    parking = int(parking)
-    if h < 9.0 or hw < 15.0 or (cover is not None and cover - area / STORE_TILE_M2 > STORE_TOWN_COVER):
-        return
-    eave = h - float(np.clip(h / 5.0, *STORE_TOP_M))
-    storey = min(STORE_PARK_M, STORE_PARK_SHARE * eave / parking)
-    if storey < 2.4:
-        parking = max(1, int(STORE_PARK_SHARE * eave / STORE_PARK_M))
-        storey = min(STORE_PARK_M, STORE_PARK_SHARE * eave / parking)
-    spec.wall = spec.facade = custom_look(PANEL, STORE_WALL)
-    spec.windows, spec.band, spec.shop, spec.roof_mat = False, None, True, custom_look(PANEL, (0.62, 0.62, 0.60))
-    spec.height, spec.floors, spec.floor_h = eave, 2, (eave - parking * storey) / 2
-    spec.store = (parking, storey, h, STORE_SIGN_RGB[int(_hash01(spec.seed, "chain") * len(STORE_SIGN_RGB))])
-
-
-def _store_parking(m, spec, ring, z0, base, mat_idx, lite):
-    """The walls of a store under its car park (spec.store), and what stands on its roof."""
-    parking, storey, top, rgb = spec.store
-    ring = np.asarray(ring, np.float64)[:, :2]
-    z1, eave = base + spec.height - parking * storey, base + spec.height
-    _walls(m, spec, ring, z0, z1, mat_idx, lite)
-    wall, dark = mat_idx[spec.facade], mat_idx[custom_look(PANEL, STORE_DARK)]
-    n = len(ring)
-    long_ = [float(dnp.hypot(*(ring[(j + 1) % n] - ring[j]))) for j in range(n)]
-    for j in range(n):
-        p, q, L = ring[j], ring[(j + 1) % n], long_[j]
-        if L < 0.05:
-            continue
-        d = (q - p) / L
-        inward = np.array([-d[1], d[0]])
-
-        def face(s0, s1, za, zb, mat, deep=0.0):
-            a, b = p + d * s0 + inward * deep, p + d * s1 + inward * deep
-            m.quad((a[0], a[1], za), (b[0], b[1], za), (b[0], b[1], zb), (a[0], a[1], zb),
-                   (s0 / 3.0, za / 3.0), (s1 / 3.0, za / 3.0), (s1 / 3.0, zb / 3.0), (s0 / 3.0, zb / 3.0), mat)
-        if L < 3 * STORE_CORNER_M:
-            face(0.0, L, z1, eave, wall)
-            continue
-        s0, s1 = STORE_CORNER_M, L - STORE_CORNER_M
-        if lite:                                # (far: the openings as stripes on the wall)
-            face(0.0, L, z1, eave, wall)
-            for k in range(parking):
-                z = z1 + k * storey
-                face(s0, s1, z + STORE_SILL_M, z + storey - STORE_HEAD_M, dark, -0.12)
-            continue
-        face(s0, s1, z1, eave, dark, STORE_DEEP_M)
-        for s, w_ in ((s0, 1.0), (s1, -1.0)):       # (the openings' cheeks)
-            a, b = p + d * s, p + d * s + inward * STORE_DEEP_M
-            a, b = (a, b) if w_ > 0 else (b, a)
-            m.quad((a[0], a[1], z1), (b[0], b[1], z1), (b[0], b[1], eave), (a[0], a[1], eave), (0, 0), (0.2, 0), (0.2, 1),
-                   (0, 1), wall)
-        face(0.0, s0, z1, eave, wall)
-        face(s1, L, z1, eave, wall)
-        mid = p + d * (L / 2) + inward * (STORE_DEEP_M / 2)
-        for k in range(parking):                # a sill wall per storey, with the head of the opening under it
-            z = z1 + k * storey
-            _box_tiled(m, mid, d, L / 2 - s0, STORE_DEEP_M / 2, z - (STORE_HEAD_M if k else 0.0), z + STORE_SILL_M,
-                       wall, 3.0)
-        _box_tiled(m, mid, d, L / 2 - s0, STORE_DEEP_M / 2, eave - STORE_HEAD_M, eave, wall, 3.0)
-        for s in np.linspace(s0, s1, max(1, int(round((s1 - s0) / STORE_PIER_M))) + 1)[1:-1]:
-            _box_tiled(m, p + d * s + inward * (STORE_DEEP_M / 2 - 0.03), d, STORE_PIER_W / 2, STORE_DEEP_M / 2, z1, eave,
-                       wall, 3.0)
-    front = spec.front if spec.front is not None and 0 <= spec.front < n else int(np.argmax(long_))
-    p, q, L = ring[front], ring[(front + 1) % n], long_[front]
-    d = (q - p) / max(L, 1e-9)
-    inward = np.array([-d[1], d[0]])
-    sign = mat_idx[custom_look(PANEL, rgb)]
-    half = 3.5
-    for s in (half + 1.0, L - half - 1.0, L / 2):       # the sign tower: at an end of the street wall, where it fits
-        c = p + d * s + inward * (half + 1.0)
-        if L > 2 * half + 2 and all(_inside(ring, c + d * a * half + inward * b * half) for a in (-1, 1) for b in (-1, 1)):
-            _box_tiled(m, c, d, half, half, eave, max(base + top, eave + STORE_SIGN_UP_M), sign, 3.0)
-            break
-    if lite:
-        return
-    for j in range(n):                                  # the parapet round the roof's car park
-        if long_[j] > 0.3:
-            _deck_wall(m, ring[j], ring[(j + 1) % n], eave - 0.2, eave + STORE_SILL_M, wall, 0.25)
-    c0, u, hl, hw = oriented_box(ring)
-    v = np.array([-u[1], u[0]])
-    for k, (a, b) in enumerate(((-0.45, 0.2), (0.4, -0.25))):       # the lift houses
-        c = c0 + u * hl * a + v * hw * b
-        if _inside(ring, c):
-            _box_tiled(m, c, u, 6.0 - k, 4.0, eave, eave + 3.4, wall, 3.0)
-
-
 # A garage's skin (the user's reports #51/#52, 2026-10-17: "Garages look ugly and basic", "all garages look the
 # same"; Canton's on Mapillary: brick or precast concrete spandrels with long openings between, solid corners, a
 # stair tower over the roof): per garage (hashed) one of GARAGE_SKINS
@@ -3531,17 +3413,13 @@ def build(specs_and_ground, lite=False):
             continue
         z0 = gmin - (SKIRT_LITE_M if lite else SKIRT_M) if mh <= 0.5 else base_z(spec, gmin, gmax) + mh
         z_eave = base_z(spec, gmin, gmax) + mh + spec.height
-        if spec.store and spec.store[0] and mh <= 0.5:
-            _store_parking(m, spec, ring, z0, z_eave - spec.height, mat_idx, lite)
-        else:
-            _walls(m, spec, ring, z0, z_eave, mat_idx, lite)
+        _walls(m, spec, ring, z0, z_eave, mat_idx, lite)
         for hole in (spec.holes or ()):               # (a courtyard's walls, facing the yard: the hole clockwise)
             _walls(m, spec, hole, z0, z_eave, mat_idx, lite, hole=True)
         if mh > 0.5:                                  # a part standing on another / over a street: its underside
             _bld.bld_lid(m, np.asarray(ring, np.float64), float(z0), None, True, mat_idx[spec.facade])
         _roof(m, spec, ring, z_eave, mat_idx, lite)
-        if spec.roof == "flat" and not spec.plain and spec.floors <= 6 and not lite \
-                and not (spec.store and spec.store[0]):
+        if spec.roof == "flat" and not spec.plain and spec.floors <= 6 and not lite:
             _cornice(m, spec, ring, z_eave, mat_idx)
         if not lite and not spec.holes:               # (roof clutter scattered over a yard would float)
             _clutter(m, spec, ring, z_eave, mat_idx)
@@ -4534,18 +4412,6 @@ def _in_median(c, roads_xy):
             if abs(float(dnp.matmul(ui, uj))) > 0.9 and float(dnp.matmul(vi, vj)) < 0:        # parallel, one on each side
                 return True
     return False
-
-
-SURVEYED_BRIDGE_SHARE = 0.25    # a surveyed outline goes when a bridge's way (this wide: SURVEYED_BRIDGE_W) is more of it
-SURVEYED_BRIDGE_W = 12.0
-
-
-def _ramp_only(ring, at, bridges_xy):
-    """Is a surveyed building (the national survey's outlines, PLATEAU's: the attribute _surveyed) crossed by a bridge
-    over a small share of it only: a ramp up to its car park, a walkway? A machine-learned outline there is the deck's."""
-    if not (at.get("_surveyed") or 0) > 0 or not bridges_xy:
-        return False
-    return road_through(ring, bridges_xy) * SURVEYED_BRIDGE_W < SURVEYED_BRIDGE_SHARE * abs(_area2(ring)) / 2
 
 
 def _ml_false(ring, bridges_xy, water_xy, roads_xy=None):
@@ -5649,9 +5515,6 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                   ("class", "subtype", "height", "num_floors", "min_height", "roof_shape", "roof_height", "name",
                    "facade_material", "facade_color", "roof_material", "roof_color", "roof_orientation",
                    "roof_direction", "height_src", "roof_rise")}
-            for k_ in ("_surveyed", "_store"):      # (PLATEAU's: plateau_layer)
-                if k_ in a and a[k_][i] > 0:
-                    at[k_] = float(a[k_][i])
             if row_cols is not None and row_cols[i] != (None, None):
                 at = osmcolours.fill_from(at, row_cols[i])
             if pp_records and a.get("src_record") is not None:
@@ -5817,7 +5680,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
             if rails_xy and on_rail_bed(ring, rails_xy):        # (a building on a railway's bed: BNE_RAIL_XING)
                 continue
             is_ml = "src_dataset" in a and str(a["src_dataset"][i]) != "OpenStreetMap"
-            if is_ml and _ml_false(ring, None if _ramp_only(ring, at, bridges_xy) else bridges_xy, water_xy, ml_roads_xy if ml_roads_xy is not None else roads_xy):
+            if is_ml and _ml_false(ring, bridges_xy, water_xy, ml_roads_xy if ml_roads_xy is not None else roads_xy):
                 continue
             if key is not None:
                 seen.add(key)
@@ -6390,7 +6253,6 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None):
         nxt = np.concatenate((ring[1:], ring[:1]))
         E = nxt - ring
         MID = (ring + nxt) / 2
-        reach = STORE_ROAD_M if spec.store else DOOR_ROAD_M     # (a large store stands back behind its car park)
         K, DK, QK = fast._ef.nearest_segments(np.ascontiguousarray(MID, np.float64), A, D, L2)
         # the walls facing a road near them (a shop's ground floor is a shopfront there only: _walls' street edges;
         # its back and side walls are drawn as its upper floors)
@@ -6398,7 +6260,7 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None):
             street = []
             for i in range(len(ring)):
                 Le = float(math.hypot(*E[i]))
-                if Le < 1.0 or DK[i] > reach:
+                if Le < 1.0 or DK[i] > DOOR_ROAD_M:
                     continue
                 out = np.array([E[i][1], -E[i][0]]) / Le
                 if float(dnp.dot(QK[i] - MID[i], out)) > 0:
@@ -6413,14 +6275,12 @@ def doors(items, lines, x0, y0, drives=None, infer_fences=True, bands=None):
             mid = MID[i]
             dk = DK[i]
             k = int(K[i])
-            if dk > reach:
+            if dk > DOOR_ROAD_M:
                 continue
             out = np.array([e[1], -e[0]]) / Le
             if float(dnp.dot(QK[i] - mid, out)) <= 0:
                 continue                                 # the wall faces away from that road
             rank = (bool(SMINOR[k]) if storefront else False, float(dk))
-            if spec.store:                          # (its long street wall, not the porch or the bay before it)
-                rank = (rank[0], float(dk) - Le)
             if best is None or rank < best[0]:
                 best = (rank, a, e / Le, Le, out, i, bool(SMAIN[k]) and dk < SHALF[k] + MAIN_STREET_SETBACK_M,
                         k)
@@ -6666,6 +6526,48 @@ def _suppress_under_models(items, radii, x0, y0):
     return items
 
 
+CLEAR_SHARE = 0.5           # a building with this much of its outline inside a local model's "clear" is not drawn
+
+
+def _in_ring(xy, ring):
+    """Which of the points xy (n, 2) are inside the ring (k, 2)."""
+    a, b = ring, np.roll(ring, -1, 0)
+    x, y = xy[:, 0:1], xy[:, 1:2]
+    over = (a[:, 1] > y) != (b[:, 1] > y)
+    rise = np.where(b[:, 1] == a[:, 1], 1.0, b[:, 1] - a[:, 1])
+    return ((over & (x < a[:, 0] + (y - a[:, 1]) / rise * (b[:, 0] - a[:, 0]))).sum(1) % 2) == 1
+
+
+def _drop_cleared(frame, items, cache_dir, x0, y0):
+    """items without the footprints a local model says it replaces (threedmr.local_clear, its outlines), whichever tile
+    the model itself is baked in. A model whose file is gone replaces nothing."""
+    if cache_dir is None or not items:
+        return items
+    import threedmr
+
+    rings = []
+    for entry in threedmr.local_models(cache_dir):
+        clear = threedmr.local_clear(entry)
+        if clear and os.path.exists(os.path.join(cache_dir, "threedmr_cache", str(entry["file"]))):
+            for r in clear:
+                x, y, _ = frame.geodetic_to_enu(r[:, 0], r[:, 1], np.zeros(len(r)))
+                rings.append(np.stack([np.asarray(x) - x0, np.asarray(y) - y0], 1))
+    if not rings:
+        return items
+    kept = []
+    for it in items:
+        ring = np.asarray(it[0].ring, np.float64)[:, :2]
+        c = ring.mean(0)
+        pts = np.concatenate([c + (ring - c) * 0.9, (ring + np.roll(ring, -1, 0)) / 2 * 0.9 + c * 0.1])
+        inside = np.zeros(len(pts), bool)
+        for r in rings:
+            if (r.min(0) <= pts.max(0)).all() and (r.max(0) >= pts.min(0)).all():
+                inside |= _in_ring(pts, r)
+        if it[0].cls == "toll_booth" or inside.mean() < CLEAR_SHARE:
+            kept.append(it)
+    return kept
+
+
 def _tex_to_png(tex, ext):
     """A glTF texture's raw bytes re-encoded to PNG (the engine's TSStatic materials need one), or None for
     an untextured material/slot (tex is None)."""
@@ -6870,6 +6772,12 @@ def _custom_tile_entries(frame, custom, ground, out_dir, vfs_dir, road_ends=None
                 np.array([c["xy"][0]]), np.array([c["xy"][1]]), np.zeros(1)
             )
             gz = float(np.asarray(ground(la, lo), np.float64)[0])
+            base = clear = None
+            if "local" in c:
+                base, clear = threedmr.local_base(c["local"]), threedmr.local_clear(c["local"])
+                if clear:       # (the low side of what it stands on, as the walls of a building on a slope reach it)
+                    r = np.concatenate(clear)
+                    gz = float(np.percentile(np.asarray(ground(r[:, 0], r[:, 1]), np.float64), CLEAR_GROUND_PCT))
             tilt = surf = None
             if is_bridge:
                 # the road over it is the model's: its deck traced (threedmr.bridge_deck_surface, in the frame
@@ -6908,6 +6816,7 @@ def _custom_tile_entries(frame, custom, ground, out_dir, vfs_dir, road_ends=None
                     alpha_cutoff=alpha_cutoffs[0],
                     tex_cache_dir=cache_dir,
                     tilt=tilt,
+                    support_z=base,
                 )
             else:
                 res = threedmr.write_model(
@@ -6924,6 +6833,7 @@ def _custom_tile_entries(frame, custom, ground, out_dir, vfs_dir, road_ends=None
                     alpha_cutoff=alpha_cutoffs,
                     tex_cache_dir=cache_dir,
                     tilt=tilt,
+                    support_z=base,
                 )
             # a mesh over Torque's 16-bit IBO limit (threedmr.SPLIT_VERTEX_TRIGGER) comes back as several
             # sections (threedmr.write_model's "sections"), each its own TSStatic entry at the same pos -
@@ -6978,6 +6888,8 @@ def _custom_tile_entries(frame, custom, ground, out_dir, vfs_dir, road_ends=None
                     cid,
                     res["support_dz"],
                 )
+            if clear:
+                continue        # (what it replaces is said by outline: _drop_cleared)
             radius = min(
                 max(max(dx, dy) / 2.0 + SUPPRESS_MARGIN_M, SUPPRESS_MIN_M),
                 SUPPRESS_MAX_M,
@@ -7100,6 +7012,7 @@ def road_tile_items(
                                           urban_fn=urban_fn, widths=widths, left_hand=left_hand),
         clear_stats=clear_stats,
     )
+    items = _drop_cleared(frame, items, cache_dir, x0, y0)
     if custom is None:
         custom = tile_models(frame, tx, ty, cache_dir)
     return items, custom
@@ -7583,6 +7496,7 @@ def road_tile(
     return bld, entries
 
 
+CLEAR_GROUND_PCT = 25.0     # a local model with "clear" stands on this percentile of the ground along those outlines
 SUPPRESS_MARGIN_M = 5.0  # a baked 3dmr.eu model suppresses procedural buildings this far past its own bbox
 SUPPRESS_MIN_M = 15.0  # ... but never less than this (a tiny model, id 41 ~0.5 m, must not blank a block)
 SUPPRESS_MAX_M = 150.0  # ... nor more than this (a huge one, id 29 ~61 km, must not blank the whole tile)

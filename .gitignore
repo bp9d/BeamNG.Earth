@@ -56,5 +56,9 @@ native/dempack/target/
 japan/plateau_data/
 japan/plateau/
 
+# models converted from the player's own flight simulator sceneries (japan/msfs_converter.py): never committed
+msfs_*.glb
+japan/msfs_data/
+
 # PLATEAU road areas per cell (japan/plateau_tran.py)
 japan/plateau_tran_data/

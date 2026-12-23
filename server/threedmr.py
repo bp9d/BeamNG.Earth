@@ -408,6 +408,29 @@ def local_signature(cache_dir):
     return tuple(out)
 
 
+def local_base(entry):
+    """A local model's "base": the height in it (m, its own up axis) that stands on the ground, or None (its lowest
+    floor does: _support_z)."""
+    try:
+        z = float((entry or {}).get("base"))
+    except (TypeError, ValueError):
+        return None
+    return z if math.isfinite(z) else None
+
+
+def local_clear(entry):
+    """A local model's "clear": the outlines [(k, 2) lat, lon] of the buildings it replaces, [] without any."""
+    out = []
+    try:
+        for ring in (entry or {}).get("clear") or ():
+            r = np.array(ring, np.float64)
+            if r.ndim == 2 and r.shape[1] == 2 and len(r) >= 3 and np.isfinite(r).all():
+                out.append(r)
+    except (TypeError, ValueError):
+        pass
+    return out
+
+
 def _load_stl(path, factor):
     """(positions, uvs, tris, normals, textures, tri_materials) of a binary STL file (load_local_model's own
     .stl branch). STL carries no vertex indexing at all (every triangle owns its own 3 vertices, never
@@ -2470,6 +2493,7 @@ def write_model(
     alpha_cutoff=None,
     tex_cache_dir=None,
     tilt=None,
+    support_z=None,
 ):
     """Write threedmr_<id>.cdae (and its texture(s)) into out_dir, atomically. positions are centered on the
     mesh's own bbox center first (glTFs are not origin-centered: some carry their original georeferenced
@@ -2512,7 +2536,10 @@ def write_model(
     diagnostic, not a hard failure - a legitimately elevated deck, e.g. a bridge or a viewing platform, is
     also a large support_dz).
 
-    tilt: bridge_tilt's lean of a model bridge (its deck's ends onto the ground roads), added after the bedding."""
+    tilt: bridge_tilt's lean of a model bridge (its deck's ends onto the ground roads), added after the bedding.
+
+    support_z: the height in the mesh that stands on ground_z itself, where the caller knows it (a local model's
+    "base"), instead of _support_z's guess 0.2 m into the ground."""
     P = np.array(positions, np.float64).reshape(-1, 3)
     P[:, 0] -= (
         P[:, 0].min() + P[:, 0].max()
@@ -2525,9 +2552,13 @@ def write_model(
     P[:, 0] += offset_xy[0]
     P[:, 1] += offset_xy[1]
     zmin = float(P[:, 2].min())
-    support_z = _support_z(P[:, 2])
+    if support_z is None:
+        support_z = _support_z(P[:, 2])
+        bed = 0.2
+    else:
+        bed = 0.0
     support_dz = support_z - zmin
-    P[:, 2] += (ground_z - 0.2) - support_z
+    P[:, 2] += (ground_z - bed) - support_z
     if tilt is not None:    # (a model bridge leaned onto its ground roads: bridge_tilt, in the centred frame)
         P[:, 2] += tilt_dz(tilt, P[:, :2] - np.asarray(offset_xy, np.float64))
 

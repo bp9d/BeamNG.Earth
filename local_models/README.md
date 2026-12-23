@@ -28,7 +28,10 @@ you want them: a mast, a monument, a building of your town nobody has uploaded y
    - `file`: the model's file name in that folder;
    - `lat`, `lon`: where it stands (degrees, WGS84: right-click on openstreetmap.org, "Show address");
    - `factor` (optional): its colour as sRGB `[r, g, b]` from 0 to 1 (for an STL, which has none of its own);
-   - `title` (optional): a name, for you and the log.
+   - `title` (optional): a name, for you and the log;
+   - `base` (optional): the height in the model that stands on the ground (default: its lowest floor);
+   - `clear` (optional): the outlines of the buildings it replaces, `[[[lat, lon], [lat, lon], ...], ...]`:
+     exactly those are left out (default: all within the model's radius).
 4. Drive there (the tiles already loaded keep what they were built with: drive away and back). Places
    visited before are built again: the server's caches know the catalog and its files.
 
