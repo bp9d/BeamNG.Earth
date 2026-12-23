@@ -20,7 +20,7 @@ import os
 
 import numpy as np
 
-VERSION = 3                     # (mapdata.versions()' "jproads")
+VERSION = 4                     # (mapdata.versions()' "jproads")
 MIN_LANE_W = 2.6                # m a lane under which a capped piece is re-measured
 STEP_M = 4.0
 # A motorway's one-way carriageway no wider than Japan builds them (the Road Structure Ordinance: 3.5 m a lane, the
@@ -35,6 +35,12 @@ SHOULDERS_BRIDGE_W = 2.0        # ... of a road with a viaduct on it
 SHOULDERS_RAMP_W = 3.0          # ... of a ramp
 RAMP_LANES = 2                  # a ramp's lanes on a bridge at most: more are its toll plaza's booths, mapped on the ramp's
                                 # whole length (Kurosaki, 33.8673 N 130.7655 E: five, 20 m between two decks 20 m apart)
+# Ramps side by side no wider than the room between them: Kurosaki's on and off ramps (33.8673 N 130.7655 E, one viaduct,
+# 6.7 m apart) were 10 and 6.5 m wide, each 1.5-2 m into the other's lanes for 270 m.
+RAMP_ROOM_ON = os.environ.get("BNE_JP_RAMP_ROOM", "on") != "off"
+RAMP_MIN_W = 5.0                # m: a one-lane ramp at least (a lane and its shoulders)
+RAMP_LANE_MIN = 2.75            # m a lane, and the shoulders' least: fewer lanes where they do not fit
+RAMP_EDGE_MIN = 1.0
 END_T = 0.02                    # a nearest point within this share of a segment's ends of the partner's ends: an end
 
 
@@ -90,6 +96,53 @@ def motorway_widths(feats, specs):
         if float(sp.width) > w + 0.05:
             if out is None:
                 out = list(specs)
+            out[i] = sp._replace(width=w, lanes=n)
+    return ramp_rooms(feats, specs if out is None else out)
+
+
+def ramp_room(gap, w, other, other_ramp, median=0.6):
+    """The width (m) of a ramp w wide with a carriageway other wide beside it, gap between their centre lines: both ramps
+    share the room (the narrower keeps its own width where it has less than half), a main road's stays. Pure."""
+    room = 2.0 * (gap - median)
+    if other_ramp:
+        got = max(room - other, room / 2.0)
+    else:
+        got = room - other
+    return min(w, max(got, RAMP_MIN_W))
+
+
+def ramp_rooms(feats, specs):
+    """specs with the motorway ramps no wider than the room beside the one-way motorway carriageways they run along
+    (beside: most of the shorter one), both on a viaduct or both not; next to a main carriageway only a ramp of two lanes
+    or more (a one-lane ramp there is a merge, its lane running into the main ones). A new list where one changed."""
+    if not RAMP_ROOM_ON:
+        return specs
+    import roads as roadsmod
+    cand = [i for i, sp in enumerate(specs) if sp is not None and sp.cls == "motorway" and sp.oneway and sp.lanes]
+    if len(cand) < 2 or not any(specs[i].link for i in cand):
+        return specs
+    lon0, lat0 = (float(v) for v in np.mean(feats.lonlat, axis=0))
+    xy = {i: _xy(feats, i, lat0, lon0) for i in cand}
+    bridge = {i: any(r[2] == "bridge" for r in roadsmod.tag_level_ranges(feats, i)) for i in cand}
+    out = None
+    for i in cand:
+        sp = specs[i]
+        if not sp.link:
+            continue
+        w, lo, hi = float(sp.width), xy[i].min(0) - 25.0, xy[i].max(0) + 25.0
+        for j in cand:
+            o = specs[j]
+            if j == i or bridge[i] != bridge[j] or (not o.link and sp.lanes < 2):
+                continue
+            if (xy[j].max(0) < lo).any() or (xy[j].min(0) > hi).any():
+                continue
+            gap = beside(xy[i], xy[j])
+            if gap is not None:
+                w = min(w, ramp_room(gap, float(sp.width), float(o.width), bool(o.link), roadsmod.DUAL_MIN_MEDIAN_M))
+        if w < float(sp.width) - 0.05:
+            if out is None:
+                out = list(specs)
+            n = max(1, min(int(sp.lanes), int((w - RAMP_EDGE_MIN) / RAMP_LANE_MIN)))
             out[i] = sp._replace(width=w, lanes=n)
     return specs if out is None else out
 
