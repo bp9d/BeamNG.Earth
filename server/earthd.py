@@ -7908,7 +7908,7 @@ class Server:
             return revisitmod.key("fartex", "m", farfield.GLOBAL_GEO_VERSION, tile.key, px, [s.name for s in im.chain],
                                   self.tone, im.leaf_on, sk, self.tex_modes, self.layout.cells,
                                   farfield.global_dem_zoom(tile.z, self.layout.cells), *sn,
-                                  *self._far_tex_tag(anchor, tile), *self._jp_tint_key())
+                                  *self._far_tex_tag(anchor, tile), *getattr(self, "_jp_tint_key", tuple)())
         if isinstance(tile, farfield.Piece):
             tile = tile.base
         # (the generated ground's near rings, render_far: its trees and map data, as blockworker._far_tile_key's; the
@@ -7923,7 +7923,7 @@ class Server:
                               self.mapdata.versions() if self.mapdata is not None else None,
                               self.road_widths is not None, self.surface is not None, self.layout.cells,
                               anchor.zooms[max(tile.level, 0)], *gen, *sn, ("pads", surfacemod.pads_key(pads)),
-                              *self._far_tex_tag(anchor, tile), *self._jp_tint_key())
+                              *self._far_tex_tag(anchor, tile), *getattr(self, "_jp_tint_key", tuple)())
 
     def _far_tex_tag(self, anchor, tile):
         """Codex r2 #4: a far texture's rock and snow come from its geometry's grid, so its key takes the geometry's
