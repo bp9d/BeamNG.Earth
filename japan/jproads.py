@@ -216,7 +216,7 @@ def dive_shifts(decks, lines):
         best = np.zeros(len(p))
         for q, w in zip(main, widths):
             a, ab = q[:-1], np.diff(q, axis=0)
-            L = np.maximum((ab[:, :2] ** 2).sum(1), 1e-9)
+            L = np.maximum((ab[:, :2] * ab[:, :2]).sum(1), 1e-9)
             u = np.clip(((p[:, None, :2] - a[None, :, :2]) * ab[None, :, :2]).sum(2) / L, 0.0, 1.0)
             v = p[:, None, :2] - (a[None, :, :2] + u[:, :, None] * ab[None, :, :2])
             r = np.hypot(v[:, :, 0], v[:, :, 1])
