@@ -16155,6 +16155,11 @@ def _deck_chunks(decks, exact, ground_fn=None, depths=None, walks=None, shift_of
     for i, (fid, spec, pts, lon) in enumerate(decks):
         sh = shift_of(fid, pts) if shift_of else None
         shifted[i] = offset_polyline(pts, sh) if sh is not None else pts
+    import japanmods
+    jr = japanmods.jproads() if low_trim else None     # (low_trim: in Japan, _bridge_chunks)
+    if jr is not None and hasattr(jr, "dive_shifts"):   # (a ramp diving under the expressway beside it: japan/plateau)
+        for i, sh in jr.dive_shifts(decks, shifted).items():
+            shifted[i] = offset_polyline(shifted[i], sh)
     sheet = _sheet_finish(sheet_recs, decks, shifted, width_of) if sheet_recs else {}
     # (BNE_ROADSHAPE=profile, P3e: the parts of an exit union, through or branch, drawn on their lines' own vertices,
     # never simplified: SIMPLIFY_Z_M let a through deck's rows leave its line by up to 5 cm, which the branch's surface
