@@ -301,6 +301,18 @@ class TestTint(unittest.TestCase):
         none = np.zeros((2, 3), bool)
         self.assertIs(jpveg.keep_grass_verge(none, lat, lon), none)
 
+    def test_tint_leaves_paving(self):
+        rgb = np.full((16, 16, 3), (167, 159, 129), np.uint8)           # dry grass
+        rgb[:, 8:] = (178, 184, 190)                                    # a road
+        ref = np.full((2, 2, 3), (49, 81, 44), np.uint8)
+        w = np.ones((16, 16), np.float32)
+        out = jpveg.tint(rgb, ref, w).astype(int)
+        self.assertTrue((out[:, 12:] == rgb[:, 12:]).all())             # the road as it was
+        self.assertGreater(out[:, :4, 1].mean(), out[:, :4, 0].mean() + 20)
+        shade = np.full((8, 8, 3), (80, 82, 86), np.uint8)              # grass in a slope's shadow: still tinted
+        lit = jpveg.tint(shade, ref, np.ones((8, 8), np.float32)).astype(int)
+        self.assertGreater(lit[..., 1].mean(), lit[..., 2].mean() + 10)
+
     def test_tint_flattens_and_brightens(self):
         rng = np.random.default_rng(1)
         rgb = np.clip(rng.normal((167, 159, 129), 30, (32, 32, 3)), 0, 255).astype(np.uint8)

@@ -76,8 +76,16 @@ TINT_WARM = 8.0             # Cb (YCbCr) taken off at full grass: toward yellow-
 TINT_FLATTEN = 0.35         # share of the photo's brightness detail (above the reference's scale) taken out at full
                             # grass: a mown pasture is an even carpet, the dry-season photo's tufts and tracks are not
 TINT_BLUR_PX = 1.0          # the reference's blur (its own texels)
+# Only what the photo itself shows as ground with something growing is tinted: the grass polygons hold roads, paved
+# lots and bare rock too (Aso's Milk Road: its side road drew green). Dry grass, soil and dirt tracks are yellowish
+# (128 - Cb of 7 to 19 there), paving is grey and bright (-5 to 0 at brightness 180 to 195); shadowed grass is grey too,
+# but dark. BNE_JP_GRASSGATE=0: every pixel of the polygons as before.
+GATE_ON = os.environ.get("BNE_JP_GRASSGATE", "1") != "0"
+GATE_YELLOW = (0.0, 8.0)    # 128 - Cb: no tint at the first and under, full tint at the second and over
+GATE_DARK = (110.0, 140.0)  # brightness: full tint at the first and under whatever the colour, none added by the second
+GATE_BLUR_PX = 0.8          # (the photo's JPEG noise would speckle the gate)
 FOREST_KEY = 1              # bump when the forest kinds' use changes: the trees of the cells with forest data are rebuilt
-TINT_KEY = 4                # bump when the formula changes: far textures and block photos made with it are rebuilt
+TINT_KEY = 5                # bump when the formula changes: far textures and block photos made with it are rebuilt
 
 
 def tint_active():
@@ -89,7 +97,7 @@ RULES = 1                   # bump when how the masks are used elsewhere changes
 
 def tint_key():
     """Extra revisit-key parts of a texture the tint may have touched: () when it is off (every key as before)."""
-    return ("jpgrass", TINT_KEY, VERSION) if tint_active() else ()
+    return ("jpgrass", TINT_KEY, VERSION) + (() if GATE_ON else ("ungated",)) if tint_active() else ()
 
 
 def worldcover_window(bounds):
@@ -297,16 +305,32 @@ def upsample(grid, px):
     return top[:, i0] * (1 - f)[None, :] + top[:, i0 + 1] * f[None, :]       # columns
 
 
+def _gate(ycc):
+    """float32 [h, w], 0..1: how far each pixel of the photo (YCbCr, float) can be grass (GATE_YELLOW, GATE_DARK)."""
+    from PIL import Image, ImageFilter
+
+    def blur(c):
+        return np.asarray(Image.fromarray(c.astype(np.uint8), "L").filter(ImageFilter.GaussianBlur(GATE_BLUR_PX)),
+                          np.float32)
+    y, cb = blur(ycc[..., 0]), blur(ycc[..., 1])
+    yellow = np.clip((128.0 - cb - GATE_YELLOW[0]) / (GATE_YELLOW[1] - GATE_YELLOW[0]), 0.0, 1.0)
+    dark = np.clip((GATE_DARK[1] - y) / (GATE_DARK[1] - GATE_DARK[0]), 0.0, 1.0)
+    return np.maximum(yellow, dark)
+
+
 def tint(rgb, ref, weight):
     """rgb (uint8 [h, w, 3], the ground photo) greened where `weight` (float [h, w], 0..1) says grass: the chroma
     (YCbCr) moves TINT_MIX * weight of the way to the reference's (ref: uint8, the same or a coarser size, the
     Sentinel-2 colours), scaled TINT_CHROMA times away from grey; the brightness times TINT_LUM at full weight. The
-    photo's own detail stays (the reference is only a colour). The same array when nothing is grass."""
+    photo's own detail stays (the reference is only a colour). Grey bright pixels (paving, rock) are left (_gate).
+    The same array when nothing is grass."""
     if not (weight > 0.0).any():
         return rgb
     from PIL import Image, ImageFilter
     h, w = rgb.shape[:2]
     ycc = np.asarray(Image.fromarray(rgb, "RGB").convert("YCbCr"), np.float32).copy()
+    if GATE_ON:
+        weight = weight * _gate(ycc)
     rim = Image.fromarray(ref, "RGB").filter(ImageFilter.GaussianBlur(TINT_BLUR_PX))
     rc = np.asarray(rim.resize((w, h), Image.BILINEAR).convert("YCbCr"), np.float32)
     target = 128.0 + TINT_CHROMA * (rc[..., 1:] - 128.0)
