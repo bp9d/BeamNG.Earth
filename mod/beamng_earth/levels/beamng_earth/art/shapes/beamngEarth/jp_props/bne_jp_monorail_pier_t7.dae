@@ -40,9 +40,9 @@
 </library_geometries>
 <library_visual_scenes><visual_scene id="scene" name="scene">
 <node id="base00" name="base00"><node id="start01" name="start01">
-<node id="bne_jp_monorail_pier_t796" name="bne_jp_monorail_pier_t796"><instance_geometry url="#bne_jp_monorail_pier_t796-g"><bind_material><technique_common><instance_material symbol="bne_jp_concrete-mat" target="#bne_jp_concrete-mat"/></technique_common></bind_material></instance_geometry></node>
-<node id="bne_jp_monorail_pier_t724" name="bne_jp_monorail_pier_t724"><instance_geometry url="#bne_jp_monorail_pier_t724-g"><bind_material><technique_common><instance_material symbol="bne_jp_concrete-mat" target="#bne_jp_concrete-mat"/></technique_common></bind_material></instance_geometry></node>
-<node id="bne_jp_monorail_pier_t72" name="bne_jp_monorail_pier_t72"><instance_geometry url="#bne_jp_monorail_pier_t72-g"><bind_material><technique_common><instance_material symbol="bne_jp_concrete-mat" target="#bne_jp_concrete-mat"/></technique_common></bind_material></instance_geometry></node>
+<node id="bne_jp_monorail_pier_t7_L96" name="bne_jp_monorail_pier_t7_L96"><instance_geometry url="#bne_jp_monorail_pier_t796-g"><bind_material><technique_common><instance_material symbol="bne_jp_concrete-mat" target="#bne_jp_concrete-mat"/></technique_common></bind_material></instance_geometry></node>
+<node id="bne_jp_monorail_pier_t7_L24" name="bne_jp_monorail_pier_t7_L24"><instance_geometry url="#bne_jp_monorail_pier_t724-g"><bind_material><technique_common><instance_material symbol="bne_jp_concrete-mat" target="#bne_jp_concrete-mat"/></technique_common></bind_material></instance_geometry></node>
+<node id="bne_jp_monorail_pier_t7_L2" name="bne_jp_monorail_pier_t7_L2"><instance_geometry url="#bne_jp_monorail_pier_t72-g"><bind_material><technique_common><instance_material symbol="bne_jp_concrete-mat" target="#bne_jp_concrete-mat"/></technique_common></bind_material></instance_geometry></node>
 <node id="Colmesh_bne_jp_monorail_pier_t7-1" name="Colmesh_bne_jp_monorail_pier_t7-1"><instance_geometry url="#bne_jp_monorail_pier_t7-col-g"><bind_material><technique_common><instance_material symbol="bne_jp_concrete-mat" target="#bne_jp_concrete-mat"/></technique_common></bind_material></instance_geometry></node>
 </node><node id="collision-1" name="collision-1"/></node>
 </visual_scene></library_visual_scenes>
