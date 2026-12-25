@@ -20,7 +20,7 @@ import os
 
 import numpy as np
 
-VERSION = 4                     # (mapdata.versions()' "jproads")
+VERSION = 5                     # (mapdata.versions()' "jproads")
 MIN_LANE_W = 2.6                # m a lane under which a capped piece is re-measured
 STEP_M = 4.0
 # A motorway's one-way carriageway no wider than Japan builds them (the Road Structure Ordinance: 3.5 m a lane, the
@@ -41,6 +41,17 @@ RAMP_ROOM_ON = os.environ.get("BNE_JP_RAMP_ROOM", "on") != "off"
 RAMP_MIN_W = 5.0                # m: a one-lane ramp at least (a lane and its shoulders)
 RAMP_LANE_MIN = 2.75            # m a lane, and the shoulders' least: fewer lanes where they do not fit
 RAMP_EDGE_MIN = 1.0
+# A ramp diving under the expressway beside it, moved off it: at Kurosaki (33.8674 N 130.7659 E) OpenStreetMap's lines
+# are 6.25 m apart where the ramp is 0-3 m below, too near for both, and the ramp's deck cut the expressway's (its
+# parapet stood in its lanes). Only the decks' lines, only where one is under the other: a merge (one height) stays.
+DIVE_ON = os.environ.get("BNE_JP_RAMP_DIVE", "on") != "off"
+DIVE_CLEAR_M = 0.45             # m between the two decks' edges (the parapet's)
+DIVE_MAX_M = 1.75               # m a ramp is moved at most
+DIVE_NEAR_M = (4.0, 5.0)        # centre gap: not moved under the first (one surface there), wholly from the second
+DIVE_DZ_M = (0.3, 1.2)          # m below: not moved under the first, wholly from the second
+DIVE_DEEP_M = (3.0, 4.0)        # m below: wholly under the first, not from the second (it passes under)
+DIVE_PARALLEL = 0.9             # cos of the angle between them at least
+DIVE_RATE = 0.1                 # m sideways a metre along at most: the shift is eased to nothing at this rate
 END_T = 0.02                    # a nearest point within this share of a segment's ends of the partner's ends: an end
 
 
@@ -176,6 +187,56 @@ def beside(a, b, gap=(4.0, 45.0), share=0.6, cos_par=math.cos(math.radians(25.0)
 JUNCTION_SHARE = 0.6            # a piece this much inside PLATEAU's junction areas (sectionType 4) ...
 JUNCTION_MAX_M = 60.0           # ... and no longer: a piece across a junction
 JUNCTION_STEP_M = 2.0
+
+
+def _ramp(x, lo, hi):
+    t = np.clip((x - lo) / (hi - lo), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def dive_shifts(decks, lines):
+    """{deck index: (k,) m, + left of its line} for the motorway ramps among decks [(fid, spec, pts, lon)] that run
+    beside and under a motorway carriageway; lines[i]: deck i's line (k, 3) as drawn so far. Each vertex's shift comes
+    from the two lines round it alone (gap, height, direction), so the tiles either side of a seam agree."""
+    if not DIVE_ON:
+        return {}
+    main = [np.asarray(lines[i], np.float64)[:, :3] for i, d in enumerate(decks)
+            if d[1].cls == "motorway" and not d[1].link and len(lines[i]) >= 2]
+    widths = [float(d[1].width) for d in decks if d[1].cls == "motorway" and not d[1].link]
+    out = {}
+    if not main:
+        return out
+    for i, d in enumerate(decks):
+        sp = d[1]
+        p = np.asarray(lines[i], np.float64)
+        if sp.cls != "motorway" or not sp.link or len(p) < 2:
+            continue
+        t = np.gradient(p[:, :2], axis=0)
+        t /= np.maximum(np.hypot(*t.T), 1e-9)[:, None]
+        best = np.zeros(len(p))
+        for q, w in zip(main, widths):
+            a, ab = q[:-1], np.diff(q, axis=0)
+            L = np.maximum((ab[:, :2] ** 2).sum(1), 1e-9)
+            u = np.clip(((p[:, None, :2] - a[None, :, :2]) * ab[None, :, :2]).sum(2) / L, 0.0, 1.0)
+            v = p[:, None, :2] - (a[None, :, :2] + u[:, :, None] * ab[None, :, :2])
+            r = np.hypot(v[:, :, 0], v[:, :, 1])
+            j = r.argmin(1)
+            k = np.arange(len(p))
+            r, v, u = r[k, j], v[k, j], u[k, j]
+            dz = a[j, 2] + u * ab[j, 2] - p[:, 2]
+            along = np.abs((ab[j, :2] * t).sum(1)) / np.sqrt(L[j])
+            need = np.clip((w + float(sp.width)) / 2.0 + DIVE_CLEAR_M - r, 0.0, DIVE_MAX_M)
+            need *= (_ramp(r, *DIVE_NEAR_M) * _ramp(dz, *DIVE_DZ_M) * (1.0 - _ramp(dz, *DIVE_DEEP_M))
+                     * (along >= DIVE_PARALLEL))
+            side = np.sign(v[:, 1] * t[:, 0] - v[:, 0] * t[:, 1])          # (+: the ramp is on its own left of it)
+            got = need * side
+            best = np.where(np.abs(got) > np.abs(best), got, best)
+        if (np.abs(best) > 0.05).any():
+            s = np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(p[:, :2], axis=0).T))))
+            fall = DIVE_RATE * np.abs(s[:, None] - s[None, :])          # (each vertex's need, eased both ways)
+            out[i] = (np.maximum((np.maximum(best, 0.0)[None, :] - fall).max(1), 0.0)
+                      - np.maximum((np.maximum(-best, 0.0)[None, :] - fall).max(1), 0.0))
+    return out
 
 
 def fix(feats, specs):
