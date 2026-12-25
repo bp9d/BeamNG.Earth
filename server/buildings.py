@@ -2020,7 +2020,7 @@ def over_tube(ring, lines, halves):
     r = np.asarray(ring, np.float64)[:, :2]
     a = r
     ab = np.roll(r, -1, 0) - a
-    l2 = np.maximum((ab ** 2).sum(1), 1e-12)
+    l2 = np.maximum((ab * ab).sum(1), 1e-12)
     for ln, half in zip(lines, halves):
         ln = np.asarray(ln, np.float64)
         if len(ln) < 2 or (ln.min(0) - half > r.max(0)).any() or (ln.max(0) + half < r.min(0)).any():
@@ -2033,7 +2033,7 @@ def over_tube(ring, lines, halves):
             continue
         k = np.clip(((p[:, None] - a[None]) * ab[None]).sum(2) / l2, 0.0, 1.0)
         d = p[:, None] - (a[None] + k[..., None] * ab[None])
-        if ((d ** 2).sum(2).min(1) < half * half).any():
+        if ((d * d).sum(2).min(1) < half * half).any():
             return True
         x, y = p[:, None, 0], p[:, None, 1]
         b = a + ab

@@ -1028,7 +1028,7 @@ def twin_open(xy, s, kinds, cover, lines):
         t = (v * ab[None]).sum(2) / l2[None]
         q = v - np.clip(t, 0.0, 1.0)[..., None] * ab[None]
         by |= ((t >= 0.0) & (t <= 1.0) & (dnp.hypot(q[..., 0], q[..., 1]) <= r)
-               & (np.abs(d @ ab.T) >= 0.94 * np.sqrt(l2)[None])).any(1)
+               & (np.abs((d[:, None, :] * ab[None]).sum(2)) >= 0.94 * np.sqrt(l2)[None])).any(1)
     # (up to the other's portal, not past the end sample)
     for idx in (range(len(xy)), range(len(xy) - 1, -1, -1)):
         e = s[idx[0]]
@@ -7230,7 +7230,7 @@ def near_side(run, own, others):
         den = np.where(ok, den, 1.0)
         a = (w[..., 0] * d[None, :, 1] - w[..., 1] * d[None, :, 0]) / den         # (along centre -> point)
         b = (w[..., 0] * q[:, None, 1] - w[..., 1] * q[:, None, 0]) / den         # (along the other's piece)
-        along = np.abs(t @ d.T) >= WALK_NEAR_COS * np.maximum(dnp.hypot(d[:, 0], d[:, 1]), 1e-9)[None]
+        along = np.abs((t[:, None, :] * d[None]).sum(2)) >= WALK_NEAR_COS * np.maximum(dnp.hypot(d[:, 0], d[:, 1]), 1e-9)[None]
         far |= (ok & along & (a > 1e-6) & (a < 1.0) & (b >= 0.0) & (b <= 1.0)).any(1)
     if not far.any():
         return [run]
@@ -12878,7 +12878,7 @@ def _mouth_runs(part, mid):
     for line in (q, q[::-1]):
         e = 0 if dnp.hypot(*(mid[0, :2] - line[0, :2])) <= dnp.hypot(*(mid[-1, :2] - line[0, :2])) else -1
         d = (mid[1] - mid[0] if e == 0 else mid[-2] - mid[-1])[:2]
-        along = (line[:, :2] - mid[e, :2]) @ (d / max(float(dnp.hypot(*d)), 1e-9))
+        along = ((line[:, :2] - mid[e, :2]) * (d / max(float(dnp.hypot(*d)), 1e-9))).sum(1)
         far = np.flatnonzero(along >= LOW_HOLE_M - 0.5)
         k = int(far[0]) if len(far) else len(line)
         if 2 <= k < len(line):
@@ -14692,7 +14692,7 @@ def mouth_cuts(parts, opened, heights, mouths, ground):
             if mid is not None:                 # (from the shared tube's face)
                 e = 0 if dnp.hypot(*(mid[0, :2] - line[0, :2])) <= dnp.hypot(*(mid[-1, :2] - line[0, :2])) else -1
                 d = (mid[1] - mid[0] if e == 0 else mid[-2] - mid[-1])[:2]
-                along = (line[:, :2] - mid[e, :2]) @ (d / max(float(dnp.hypot(*d)), 1e-9))
+                along = ((line[:, :2] - mid[e, :2]) * (d / max(float(dnp.hypot(*d)), 1e-9))).sum(1)
             far = np.flatnonzero(along >= MOUTH_WALKS_MAX_M)
             line = line[:int(far[0]) if len(far) else len(line)]
             over = np.asarray(ground(line[:, :2]), np.float64) >= line[:, 2] + th

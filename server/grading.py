@@ -863,7 +863,7 @@ def _cw_beside_tunnel(xy, s, br, tn, raw, tubes):
         t = (v * AB).sum(1) / L2
         r = v - np.clip(t, 0.0, 1.0)[:, None] * AB
         ok = (t >= 0.0) & (t <= 1.0) & (dnp.hypot(r[:, 0], r[:, 1]) <= CW_TWIN_SIDE_M)
-        return bool((ok & (np.abs(AB @ d[j]) >= CW_TWIN_COS * np.sqrt(L2))).any())
+        return bool((ok & (np.abs((AB * d[j]).sum(1)) >= CW_TWIN_COS * np.sqrt(L2))).any())
     for a, b in _cw_runs(tn):
         for p, step in ((a, -1), (b, 1)):
             q, run = p + step, []
@@ -5608,7 +5608,8 @@ class _Planner:
         """_cw_z_at where the carriageways are on at the line's middle (CW_ON, or the solver's region: _cw_here), else
         None (the rules as before): what the planning asks; _cw_z_at itself answers wherever it is asked."""
         line = np.asarray(line, np.float64)[:, :2]
-        if not _cw_here(self.frame, line[len(line) // 2]):
+        frame = getattr(self, "frame", None)    # (a planner without one, as the tests' stand-ins: the rules as before)
+        if frame is not None and not _cw_here(frame, line[len(line) // 2]):
             return None
         return self._cw_z_at(line, pts, fid)
 
