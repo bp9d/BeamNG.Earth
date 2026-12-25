@@ -435,7 +435,7 @@ class NewZealandStyleTest(unittest.TestCase):
     def test_elsewhere_unchanged(self):
         self.assertEqual([k for k, s in bld.STYLES.items()
                           if s.one_storey or s.wall_paints or s.roof_paints or s.eaves],
-                         ["new_zealand"])
+                         ["japan", "new_zealand"])   # (japan: only with BNE_JP_STYLE=1)
         sydney = self.plans(where=(-33.87, 151.21))
         self.assertLess(self.single(sydney), 0.4)
 
