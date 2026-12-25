@@ -13,6 +13,11 @@ import sys
 DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "japan")
 _MODS = {}
 
+# Japan's own building style (buildings.STYLES["japan"]; PLATEAU_ATTRS_DESIGN.md stage E): off unless BNE_JP_STYLE=1,
+# until it has been judged in game. STYLE_VERSION: in mapdata.versions() while on; bump when the style changes.
+STYLE_ON = os.environ.get("BNE_JP_STYLE", "0") == "1"
+STYLE_VERSION = 1
+
 
 def _load(name):
     if name not in _MODS:

@@ -477,7 +477,10 @@ if a.get("_year") is not None and at.get("_year") is None and np.isfinite(a["_ye
 `_year` の列は段階 B で用意済み。福岡は建築年が 14 % しかないので、効果は北九州・宗像・金沢・熊本が中心。
 1930 年より前（`era` = "old"）の規則はレンガの割合を上げる。金沢の古い町家に合うかを確かめてから入れる。
 
-### E. 日本の Style
+### E. 日本の Style（2026-12-25 試作。`BNE_JP_STYLE=1` のときだけ）
+
+`buildings.STYLES["japan"]`（`JP_*` の定数）。値はゲームで見て直し、良ければ既定で有効にする。直したら
+`japanmods.STYLE_VERSION` を上げる。
 
 `STYLES["east_asia"]` は中国・韓国・台湾と共用。日本だけの Style を作り、`region_style()` で
 `gsidem.in_japan` の中に限って返す。決める値: 屋根の材質と色、壁の色、構造不明の建物の `flat`、`hipped`、軒の出。

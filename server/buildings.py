@@ -31,6 +31,7 @@ import osmyears
 import ships
 import staging
 import francehouses
+import japanmods
 
 FLOOR_M = 3.0               # m per storey (residential)
 GROUND_FLOOR_SHOP_M = 4.2   # m, a shop's ground floor
@@ -982,6 +983,30 @@ NZ_LOW_FLOOR_M = ((900.0, 3.6), (2500.0, 4.5), (math.inf, 5.5))     # (up to thi
 NZ_LOW_UPPER_FLOOR_M = 3.5      # each storey of a two-storey one
 
 
+# Japan's (STYLES["japan"], japanmods.STYLE_ON): siding and mortar in white, beige and greys, dark grey roofs, little
+# brick, short eaves. The shares follow the colours of Kitakyushu's textured PLATEAU buildings (94 % of the pitched
+# roofs and 99 % of the walls grey; aerial colours, so the walls are lifted toward what they are from the street).
+JP_HOUSE_WALLS = ((SIDING, 0.75), (STUCCO, 0.2))
+JP_WALL_PAINTS = (
+    (0.28, (0.91, 0.90, 0.87)),     # white
+    (0.20, (0.87, 0.83, 0.74)),     # ivory, cream
+    (0.20, (0.76, 0.70, 0.60)),     # beige
+    (0.15, (0.74, 0.74, 0.73)),     # light grey
+    (0.08, (0.55, 0.55, 0.55)),     # mid grey
+    (0.05, (0.48, 0.36, 0.28)),     # brown
+    (0.04, (0.32, 0.32, 0.34)),     # charcoal
+)
+JP_ROOF_PAINTS = (
+    (0.30, ROOF_SLATE, (0.30, 0.31, 0.33)),     # dark grey
+    (0.25, ROOF_SLATE, (0.44, 0.45, 0.47)),     # silver grey (the tiles' ibushi)
+    (0.20, ROOF_METAL, (0.34, 0.34, 0.35)),     # charcoal metal
+    (0.12, ROOF_SHINGLE, (0.38, 0.33, 0.29)),   # brown
+    (0.08, ROOF_METAL, (0.55, 0.57, 0.58)),     # grey metal
+    (0.05, ROOF_SLATE, (0.27, 0.36, 0.48)),     # blue
+)
+JP_EAVES = (0.7, 0.4, 0.6)      # Style.eaves
+
+
 def weighted(entries, u):
     """The entry of [(weight, ...)] that u (0..1) falls in."""
     x = u * sum(e[0] for e in entries)
@@ -1015,6 +1040,9 @@ STYLES = {
     "east_asia": Style("east_asia", 0.08, ((SIDING, 0.5), (STUCCO, 0.3)), 0.0, 0.35, 0.5,
                        (_DARK, (ROOF_SHINGLE, (6, 7)), (ROOF_METAL, (1, 4))), pitch=25.0, paint=0.0,
                        wall_tints=(0, 1, 6, 5), attached=0.3),
+    "japan": Style("japan", 0.02, JP_HOUSE_WALLS, 0.0, 0.2, 0.3, ((ROOF_SLATE, (7, 8, 9)),), pitch=24.0, paint=0.0,
+                   attached=0.3, wall_paints=JP_WALL_PAINTS, roof_paints=JP_ROOF_PAINTS, eaves=JP_EAVES,
+                   house_brick=0.0),
     "oceania": Style("oceania", 0.55, ((STUCCO, 0.5), (SIDING, 0.3)), 0.25, 0.05, 0.7, (_CLAY, (ROOF_METAL, (0, 1, 4))),
                      pitch=24.0, paint=0.1),
     # New Zealand: single-storey weatherboard and plaster houses, some brick, painted steel roofs (NZ_* above)
@@ -1055,6 +1083,8 @@ def region_style(lat, lon):
     if 30.0 <= lat < 46.0 and -10.0 <= lon <= 40.0:             # southern Europe, North Africa's coast, Levant
         return STYLES["mediterranean"]
     if 20.0 <= lat <= 46.0 and 100.0 <= lon <= 146.0:           # China, Korea, Japan, Taiwan
+        if japanmods.STYLE_ON and japanmods.gsidem() is not None and japanmods.gsidem().in_japan(lat, lon):
+            return STYLES["japan"]
         return STYLES["east_asia"]
     if -47.6 <= lat <= -34.0 and 166.0 <= lon <= 179.0:         # New Zealand (both main islands and Stewart Island)
         return STYLES["new_zealand"]
