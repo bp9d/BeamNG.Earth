@@ -1758,7 +1758,7 @@ class Dem:
     def _mirror_path(self, key):
         z, x, y = key
         hk = "h" if self.hkdtm is not None and hkdtmmod.covers(z, x, y) else ""     # (made with Hong Kong's DTM)
-        gm = japanmods.gsidem() if self.gsidem is not None else None
+        gm = japanmods.gsidem() if getattr(self, "gsidem", None) is not None else None
         if gm is not None and z >= gm.MIN_ZOOM and gm.covers(z, x, y):
             hk += f"j{gm.VERSION}"      # (made with GSI Japan's DTM: its tiles apart, the rest of the mirror as before)
         # (made with the opt-in Canadian lidar, the settings page's Experimental switch: BNE_LIDARBC's own files and
