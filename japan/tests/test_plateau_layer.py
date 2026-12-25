@@ -257,7 +257,8 @@ class SwitchTest(_MergeCase):
                           _overture((ring, {"class": "school", "name": "n", "roof_shape": "flat"})))
 
     def test_all_off_as_before(self):
-        self.switch(USAGE_ON=False, INHERIT_ON=False, ROOFS_ON=False, SURVEYED_ON=False, STORES_ON=False)
+        self.switch(USAGE_ON=False, INHERIT_ON=False, ROOFS_ON=False, SURVEYED_ON=False, STORES_ON=False,
+                    YEARS_ON=False)
         out = self._merged()
         self.assertEqual(set(out.attrs), set(plateau_layer._TEXT) | set(plateau_layer._FLOAT)
                          | set(plateau_layer._FLAG))
@@ -287,6 +288,31 @@ class SwitchTest(_MergeCase):
                     self.switch(USAGE_ON=u, INHERIT_ON=i, ROOFS_ON=r)
                     keys.add(plateau_layer.rules_key())
         self.assertEqual(len(keys), 8)
+
+
+class YearTest(_MergeCase):
+    def _merged(self):
+        return self.merge(_gj(({"id": "a", "year": 1975, "num_floors": 5}, _ring(0, 0, 20, 10)),
+                              ({"id": "b", "year": 1925, "num_floors": 5}, _ring(40, 0, 20, 10)),
+                              ({"id": "c", "num_floors": 5}, _ring(80, 0, 20, 10)),
+                              ({"id": "house", "year": 1975, "height": 7.0}, _ring(120, 0, 10, 10)),
+                              ({"id": "tall", "year": 1975, "height": 30.0}, _ring(160, 0, 20, 10))), None)
+
+    def test_years_of_blocks_from_1930_go_to_the_era_rules(self):
+        out = self._merged()
+        self.assertEqual(self.row(out, "a")["_era_year"], 1975.0)
+        self.assertTrue(np.isnan(self.row(out, "b")["_era_year"]))
+        self.assertEqual(self.row(out, "b")["_year"], 1925.0)
+        self.assertTrue(np.isnan(self.row(out, "c")["_era_year"]))
+        self.assertTrue(np.isnan(self.row(out, "house")["_era_year"]))
+        self.assertEqual(self.row(out, "tall")["_era_year"], 1975.0)
+
+    def test_switched_off(self):
+        was, key = plateau_layer.YEARS_ON, plateau_layer.rules_key()
+        self.addCleanup(setattr, plateau_layer, "YEARS_ON", was)
+        plateau_layer.YEARS_ON = False
+        self.assertNotIn("_era_year", self._merged().attrs)
+        self.assertNotEqual(plateau_layer.rules_key(), key)
 
 
 class DetailedTest(_MergeCase):

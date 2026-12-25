@@ -5664,6 +5664,9 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 at["seed_id"] = str(key)
             if row_years is not None and row_years.get(i):
                 at["_year" if OSM_YEARS_ALL_ERAS else "_osm_year"] = int(row_years[i])
+            # (a surveyed construction year, where a provider has one: Japan's PLATEAU, japan/plateau_layer.py)
+            if a.get("_era_year") is not None and at.get("_year") is None and np.isfinite(a["_era_year"][i]):
+                at["_year"] = int(a["_era_year"][i])
             if roofs is not None:
                 roofs.fill(at, e, n)
             lm = landmarks.of(a["src_record"][i]) if a.get("src_record") is not None else None

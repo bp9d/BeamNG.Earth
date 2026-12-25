@@ -27,7 +27,8 @@ class / subtype (USAGE_CLASS), its structure and size as a roof_shape where no r
 predict ~40 % of Japan's houses flat, measured ~12 % of the wooden ones are), and from the Overture building it
 replaces (the one whose centre is inside its outline, _match) the name, the finer class and the mapped roof and
 materials, where PLATEAU has none. _usage, _structure and _year are kept as columns. Each rule has a switch (BNE_PLATEAU_USAGE, BNE_PLATEAU_INHERIT, BNE_PLATEAU_ROOFS = 0);
-rules_key() puts them in the cache key.
+rules_key() puts them in the cache key. The construction year goes to plan()'s era rules as _era_year, from
+ERA_FROM_YEAR on and only for buildings of ERA_MIN_FLOORS and up (BNE_PLATEAU_YEARS = 0: not at all).
 """
 import copy
 import functools
@@ -88,13 +89,19 @@ INHERIT_ON = os.environ.get("BNE_PLATEAU_INHERIT", "1") != "0"  # what the repla
 ROOFS_ON = os.environ.get("BNE_PLATEAU_ROOFS", "1") != "0"      # structure -> roof_shape (_roofs)
 SURVEYED_ON = os.environ.get("BNE_PLATEAU_SURVEYED", "1") != "0"    # not judged as machine-learned outlines (_surveyed)
 STORES_ON = os.environ.get("BNE_PLATEAU_STORES", "1") != "0"    # large stores: annexes, parking storeys (_stores)
-RULES = 3       # bump when a table, a share or the matching changes: cached tiles rebuild
+YEARS_ON = os.environ.get("BNE_PLATEAU_YEARS", "1") != "0"    # year -> plan()'s era rules (_era_year)
+# Years under this are not passed on: buildings.era()'s "old" (before 1930) is for masonry countries (more brick),
+# and Japan's pre-war buildings are wooden.
+ERA_FROM_YEAR = 1930
+# ... and only for blocks of flats and offices: a 1970s house would get the estates' square panel windows.
+ERA_MIN_FLOORS = 4
+RULES = 4       # bump when a table, a share or the matching changes: cached tiles rebuild
 
 
 def rules_key():
     """The entry in mapdata.versions(): the rules' version, and the switches that are off."""
     return f"{RULES}" + "".join(c for c, on in (("u", USAGE_ON), ("i", INHERIT_ON), ("r", ROOFS_ON),
-                                                 ("s", SURVEYED_ON), ("t", STORES_ON))
+                                                 ("s", SURVEYED_ON), ("t", STORES_ON), ("y", YEARS_ON))
                               if not on)
 
 
@@ -342,6 +349,11 @@ def _features_from_geojson(geojson, layer):
     if USAGE_ON or INHERIT_ON or ROOFS_ON:  # (all off: the columns as before)
         for name in ("usage", "structure", "year"):
             out.attrs["_" + name] = _floats(name)
+    if YEARS_ON:    # (the column tile_buildings hands to plan() as "_year")
+        year, floors = _floats("year"), _floats("num_floors")
+        floors = np.where(np.isfinite(floors), floors, _floats("height") / 3.3)
+        out.attrs["_era_year"] = np.where((year >= ERA_FROM_YEAR) & (floors >= ERA_MIN_FLOORS),
+                                          year, np.nan).astype(np.float32)
     return out
 
 
